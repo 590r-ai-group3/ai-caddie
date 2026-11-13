@@ -1,0 +1,278 @@
+# ai-caddie
+
+Two golf tools in one Python project:
+
+1. **Rules assistant (RAG).** Ask *"My ball is in a penalty area next to a cart path, what are my options?"* and get an answer that cites the exact Rule (e.g. Rule 17.1d, Rule 16.1a(2)) and any relevant Official Interpretation.
+2. **AI caddie (hierarchical multi-agent).** A strategy agent asks a course agent, a conditions agent, a player agent and the rules agent for what it needs, then returns something like *"Hit 7-iron at the left edge of the green. It plays 161 into a 9 mph headwind; your miss is right and there's a bunker short-right."* with its reasoning and the numbers behind it.
+
+**Core principle: LLMs reason and explain; code does the math.** Plays-like distance, wind components, altitude/temperature adjustment, geometry and dispersion are pure Python functions exposed to agents as tools. An LLM must never compute a yardage itself.
+
+> This README is a build spec. An AI coding agent should implement it milestone by milestone (see [Build plan](#build-plan)), meeting each milestone's acceptance criteria before moving on.
+
+---
+
+## Tech stack
+
+| Concern | Choice |
+|---|---|
+| Language / packaging | Python 3.12, `uv`, `pyproject.toml` |
+| API / CLI | FastAPI + Uvicorn; Typer CLI |
+| Data models | Pydantic v2 everywhere (agent I/O, configs, API) |
+| Cloud LLM | Anthropic Python SDK (Claude) with native tool use |
+| Local LLM + embeddings | Ollama (`ollama` Python client) |
+| Vector store | ChromaDB (persistent, local) |
+| Lexical search | `rank-bm25` |
+| PDF parsing | PyMuPDF (`pymupdf`) |
+| Geo | `shapely`, `pyproj`, `httpx` (Overpass, Open-Meteo) |
+| Testing / quality | `pytest`, `pytest-asyncio`, `ruff`, `mypy` (strict on `physics/`) |
+
+### Model routing (Claude + Ollama)
+All LLM calls go through one interface so each task can be routed to Claude or a local model by config, not code.
+
+```yaml
+# config/models.yaml
+embeddings:      { provider: ollama, model: nomic-embed-text }
+query_rewrite:   { provider: ollama, model: qwen2.5:7b-instruct }    # cheap, local
+rules_answer:    { provider: anthropic, model: claude-sonnet-5-5 }   # cited answers
+eval_judge:      { provider: anthropic, model: claude-opus-5-5 }
+caddie_strategy: { provider: anthropic, model: claude-sonnet-5-5 }   # orchestrator
+caddie_subagent: { provider: ollama, model: qwen2.5:7b-instruct }    # course/conditions/player
+fallback:        { provider: anthropic, model: claude-haiku-5-5 }    # if Ollama is down
+```
+
+- `LLMClient` protocol: `chat(messages, tools=None, response_model=None) -> LLMResponse` and `embed(texts) -> list[list[float]]`.
+- Implementations: `AnthropicClient`, `OllamaClient`. `ModelRouter.for_task("rules_answer")` returns the right client.
+- Both must support tool calling and structured (Pydantic) output; on Ollama use its `tools` / `format=json-schema` support and validate with Pydantic, retrying once on parse failure.
+- Every call logs task, provider, model, latency and token counts to `logs/llm_calls.jsonl` so eval runs can compare providers.
+
+---
+
+## Repository layout
+
+```
+ai-caddie/
+├── README.md
+├── pyproject.toml
+├── .env.example                 # ANTHROPIC_API_KEY, OLLAMA_HOST
+├── config/
+│   ├── models.yaml              # model routing (above)
+│   └── physics.yaml             # tunable physics coefficients
+├── data/
+│   ├── raw/                     # GITIGNORED: user-supplied Rules PDFs
+│   ├── processed/               # GITIGNORED: parsed chunks, Chroma DB, OSM cache
+│   ├── eval/rules_gold.jsonl    # gold Q&A set (questions + expected rule IDs, no rule text)
+│   ├── eval/caddie_scenarios/   # recorded scenario fixtures
+│   └── players/example.yaml     # sample player profile
+├── src/ai_caddie/
+│   ├── config.py
+│   ├── llm/        base.py, anthropic_client.py, ollama_client.py, router.py
+│   ├── rules/
+│   │   ├── ingest/ parse_pdf.py, structure.py, chunk.py
+│   │   ├── index.py            # build Chroma + BM25 indexes
+│   │   ├── retrieve.py         # hybrid retrieval + rule-ID lookup + definition expansion
+│   │   ├── answer.py           # cited answer generation + citation validation
+│   │   └── prompts/
+│   ├── caddie/
+│   │   ├── physics/  geometry.py, wind.py, plays_like.py, dispersion.py
+│   │   ├── course/   overpass.py, models.py, hole_builder.py, cache.py
+│   │   ├── conditions/ open_meteo.py
+│   │   ├── player/   profile.py
+│   │   └── agents/   base.py, course_agent.py, conditions_agent.py,
+│   │                 player_agent.py, rules_agent.py, strategy_agent.py
+│   ├── api/main.py
+│   └── cli.py
+├── evals/  rules_eval.py, caddie_eval.py, reports/
+└── tests/  unit/, integration/
+```
+
+---
+
+## Part 1: Rules of Golf RAG assistant
+
+### 1.1 Corpus
+Index three document types, all from the current edition (make `RULES_EDITION` a config value; the 2023 edition is current until the 2027 edition takes effect on 1 Jan 2027):
+
+| Type | Source | ID format |
+|---|---|---|
+| Rules | *Rules of Golf* (USGA / R&A) | `17.1d(2)` |
+| Definitions | Definitions section of the Rules | `def:penalty-area` |
+| Official Interpretations | *Official Guide to the Rules of Golf* | `interp:17.1d/2` |
+| (optional) Model Local Rules / PGA TOUR hard card | Official Guide Section 8 / tour hard card | `mlr:E-5`, `tour:...` |
+
+The user downloads the PDFs from usga.org or randa.org and places them in `data/raw/`. **Do not scrape, and do not commit Rules text** (it is copyrighted). The gold eval file stores only questions and expected rule IDs.
+
+### 1.2 Ingestion (`rules/ingest/`)
+1. `parse_pdf.py`: extract text with layout using PyMuPDF; keep page numbers; strip headers/footers.
+2. `structure.py`: parse into a tree using the numbering scheme: Rule `17` → `17.1` → `17.1d` → `17.1d(2)`; Interpretations `17.1d/2` attach to their parent rule; Definitions keyed by term. Capture titles and the italicized defined terms used in each section.
+3. `chunk.py`: one chunk per leaf section (split very long leaves at paragraph boundaries, ~300–600 tokens). Each chunk carries metadata:
+   `id, type, rule_number, title, parent_id, breadcrumb ("Rule 17 > 17.1 > 17.1d"), defined_terms[], cross_refs[], page, edition`.
+   Prepend the breadcrumb and title to the embedded text so short sub-rules keep their context.
+4. Output `data/processed/chunks.jsonl`. Add a sanity check: every Rule 1–25 is present, and every `cross_ref` resolves to an existing ID.
+
+### 1.3 Indexing and retrieval (`rules/index.py`, `rules/retrieve.py`)
+- Dense: Ollama embeddings into ChromaDB. Lexical: BM25 over the same chunks. Fuse with Reciprocal Rank Fusion.
+- **Exact lookup:** if the query mentions a rule number ("Rule 16.1", "17.1d"), fetch that chunk directly and rank it first.
+- **Query rewrite (local model):** expand golfer slang into Rules terms ("cart path" → *immovable obstruction*, "red stakes" → *penalty area*, "OB" → *out of bounds*, "drop" → *taking relief*). Keep the original query in the search too.
+- **Context expansion:** for each retrieved chunk, also include its parent section's heading, the Definitions of its defined terms, and Interpretations attached to it (capped by a token budget).
+- Return the top ~8 chunks with scores and metadata.
+
+### 1.4 Answering (`rules/answer.py`)
+Claude answers using only the retrieved context and returns structured output:
+
+```python
+class RulesAnswer(BaseModel):
+    answer: str                     # plain-language, golfer-friendly
+    options: list[ReliefOption]     # e.g. stroke-and-distance, back-on-the-line, lateral
+    penalty: str | None             # "one penalty stroke", "no penalty"
+    citations: list[Citation]       # rule/interpretation IDs supporting each claim
+    caveats: list[str]              # e.g. "lateral relief only for red penalty areas"
+    confidence: Literal["high", "medium", "low"]
+```
+
+- Prompt rules: cite an ID for every claim; quote at most a short phrase; say "not covered by retrieved rules" rather than guess; ask a clarifying question if a key fact is missing (red vs. yellow penalty area, whether the ball lies on the path or only the stance is affected).
+- **Citation validation:** every cited ID must exist in the retrieved set. If not, re-ask once; if it still fails, drop the claim and lower confidence.
+- Worked example the system must get right: ball **in a penalty area**, touching a cart path. Expected: no free relief from the path (Rule 16.1a(2): no relief from abnormal course conditions for a ball in a penalty area); options are play it as it lies, or Rule 17.1d relief for one penalty stroke (stroke-and-distance, back-on-the-line, and lateral relief if red). Contrast: ball outside the penalty area with the path interfering → free relief under Rule 16.1b.
+
+### 1.5 Interfaces
+- CLI: `caddie rules ask "..."`, `caddie rules ingest`, `caddie rules eval`.
+- API: `POST /rules/ask {question}` → `RulesAnswer` plus retrieved sources.
+
+### 1.6 Evaluation (`evals/rules_eval.py`)
+Gold set `data/eval/rules_gold.jsonl`, at least 100 questions spread across all Rules, with tricky cases (penalty areas, unplayable ball, embedded ball, wrong green, provisional ball, ball moved by player vs. outside influence):
+
+```json
+{"id": "pa-cartpath-01", "question": "...", "expected_ids": ["17.1d", "16.1a(2)"], "key_facts": ["no free relief from the cart path", "one penalty stroke"], "tags": ["penalty-area", "obstruction"]}
+```
+
+Metrics (written to `evals/reports/<timestamp>.md` and `.json`):
+- **Retrieval recall@k**: share of `expected_ids` present in the retrieved set.
+- **Citation precision / recall** against `expected_ids` (match at the parent level counts as partial).
+- **Key-fact accuracy**: LLM judge (Claude Opus) checks each `key_fact` is stated correctly; also flags contradictions.
+- **Abstention**: on out-of-scope questions the system should decline.
+- Run the matrix: answer model ∈ {Claude Sonnet, local Ollama model} × retrieval ∈ {dense, BM25, hybrid}. Report cost and latency per config.
+- Targets for v1: recall@8 ≥ 0.90, citation recall ≥ 0.85, key-fact accuracy ≥ 0.85 with the Claude config.
+
+---
+
+## Part 2: AI caddie (hierarchical multi-agent)
+
+### 2.1 Architecture
+
+```
+                     ┌──────────────────────────┐
+  CLI / API  ───────▶│  Strategy agent (Claude) │  orchestrator: plans, calls sub-agents
+                     └─────┬──────┬──────┬──────┘  and physics tools, writes final advice
+            ┌──────────────┘      │      └───────────────┬──────────────┐
+            ▼                     ▼                      ▼              ▼
+     Course agent         Conditions agent         Player agent    Rules agent
+   (OSM / Overpass)       (Open-Meteo)             (profile YAML)  (Part 1 RAG)
+            │                     │                      │
+            └───────────► physics tools (pure Python, deterministic) ◄──┘
+```
+
+- Each sub-agent is a small LLM loop (local Ollama model by default) with its own narrow tools, and returns a **typed Pydantic report**. The strategy agent sees sub-agents as tools: `ask_course_agent(query)`, `ask_conditions_agent(query)`, `ask_player_agent(query)`, `ask_rules_agent(question)`.
+- Deterministic data fetches (Overpass, Open-Meteo) are plain functions. Sub-agents add value by interpreting: picking the relevant hazards for this shot, summarising the miss pattern, etc. Keep a `--no-llm-subagents` mode where sub-agent reports are built by code only, for testing and as a fallback.
+- `agents/base.py`: shared tool-loop runner (max iterations, timeout, tool-error handling, per-call trace).
+- Every run produces a **trace** (agent calls, tool calls with inputs/outputs) returned by the API and printable with `--explain`.
+
+### 2.2 Physics tools (`caddie/physics/`): code, not LLM
+Pure, typed, unit-tested functions; coefficients in `config/physics.yaml` with sources noted in comments.
+
+- `geometry.py`: haversine distance (yards), bearing, point-at-distance-and-bearing, distance to polygon edge, front/center/back of green along the line of play, carry distance to clear a hazard.
+- `wind.py`: decompose wind (meteorological "from" direction, speed, gust) into head/tail and cross components relative to shot bearing.
+- `plays_like.py`: `plays_like(distance, elevation_delta, wind, temperature, altitude, lie) -> PlaysLikeResult` returning the total **and an itemised breakdown** (each adjustment in yards). Default heuristics (configurable): headwind costs more than tailwind helps (≈1%/mph vs ≈0.5%/mph), elevation ≈1 yd per yd of rise/fall, altitude ≈+1% carry per 500 ft above sea level, temperature ≈1 yd per 10 °F from a 70 °F baseline per 150 yd, lie multipliers (rough, fairway bunker).
+- `dispersion.py`: given a club and player dispersion (lateral and distance standard deviations plus bias), sample N shots (seeded) around an aim point, apply wind drift, and return probabilities of landing on green / in each hazard polygon / beyond the green. Used to compare candidate aim points.
+- `recommend.py`: enumerate (club, aim point) candidates, score each with dispersion results and a simple penalty table (water > bunker > rough), return the ranked list. The strategy LLM explains and may override with stated reasons, but cannot invent numbers.
+
+### 2.3 Course agent (`caddie/course/`)
+- Find a course by name or coordinates (Nominatim for name search; generic User-Agent, respect the 1 req/s policy).
+- Overpass query for features within the course boundary (`leisure=golf_course`): `golf=hole` (with `ref`, `par`, `handicap`), `golf=tee`, `golf=green`, `golf=fairway`, `golf=bunker`, `golf=water_hazard`, `golf=lateral_water_hazard`, `natural=water`, `golf=rough`, `golf=out_of_bounds`/course boundary, `golf=pin` if present.
+- `hole_builder.py`: assign features to holes (by proximity to each `golf=hole` centreline), build a `Hole` model: tees, green polygon, hazards with type, distance from a given position (front/carry/back), side relative to the line of play.
+- Cache raw Overpass responses and built holes in `data/processed/osm/`. Handle courses with incomplete mapping gracefully (report what's missing; allow manual overrides in YAML).
+- Tools: `get_hole(course_id, hole_number)`, `hazards_in_play(hole, position, max_distance)`, `distances_to_green(hole, position, pin=None)`.
+
+### 2.4 Conditions agent (`caddie/conditions/`)
+- Open-Meteo forecast API (no key): current wind speed/direction/gusts at 10 m, temperature, humidity, surface pressure. Open-Meteo elevation API for altitude of ball and green.
+- Returns `Conditions` with units normalised (mph, °F, ft) and the timestamp; cache for 10 minutes. Allow manual override (`--wind "12mph from 270"`).
+
+### 2.5 Player agent (`caddie/player/`)
+`data/players/example.yaml`:
+
+```yaml
+name: example
+handicap: 12
+clubs:
+  7i: { carry: 155, total: 163, lateral_sd: 9, distance_sd: 7 }
+  # ... driver through wedges
+tendencies:
+  typical_miss: right        # bias applied in dispersion
+  miss_bias_yards: 6
+  short_side_misses: frequent
+```
+
+Tools: `club_for_distance(plays_like)`, `dispersion_for(club)`, `tendencies()`. Later: update from a shot log (CSV).
+
+### 2.6 Strategy agent (`caddie/agents/strategy_agent.py`)
+Input (`ShotRequest`): course, hole, ball position (lat/lon, or "yards from center of green"), lie, optional pin location, player profile, optional condition overrides.
+
+Flow: gather course + conditions + player reports (in parallel) → call `plays_like` → call `recommend` → optionally call the rules agent (lie in a penalty area, unplayable, etc.) → write the recommendation.
+
+Output:
+```python
+class ShotRecommendation(BaseModel):
+    club: str
+    aim: str                      # "left edge of green", plus aim lat/lon
+    target_distance: float        # plays-like yards, from physics tool
+    plays_like_breakdown: dict[str, float]
+    risks: list[str]              # "bunker short-right, 18% in play"
+    reasoning: str
+    alternatives: list[AltOption]
+    rules_notes: list[Citation]
+    trace_id: str
+```
+
+**Guardrail:** after generation, check that every number in `reasoning` / `risks` appears in tool outputs (within rounding). If not, regenerate with the offending numbers flagged.
+
+### 2.7 Interfaces
+- CLI: `caddie shot --course "Torrey Pines South" --hole 3 --lat .. --lon .. --lie fairway --player data/players/example.yaml --explain`
+- API: `POST /caddie/shot` → `ShotRecommendation` + trace; `GET /courses/search?q=`; `GET /courses/{id}/holes/{n}`.
+
+### 2.8 Evaluation (`evals/caddie_eval.py`)
+- Physics: unit tests with hand-computed expectations and property tests (tailwind never increases plays-like; symmetry of crosswind).
+- Scenarios: 20+ recorded fixtures (frozen OSM + weather JSON) with expected club (± one club) and aim side (must not favour the hazard side of the player's miss). Run with LLMs on and with `--no-llm-subagents`.
+- Number-grounding rate (guardrail above) must be 100% on the scenario set.
+
+---
+
+## Build plan
+Work one milestone at a time. Each milestone ends with passing `pytest`, `ruff check`, an updated README section if behaviour changed, and a commit.
+
+| # | Milestone | Acceptance criteria |
+|---|---|---|
+| M0 | Scaffold: `uv` project, layout, config loading, `.env.example`, `.gitignore` (incl. `data/raw`, `data/processed`, `logs`), CI-able `pytest` | `uv run caddie --help` works; tests pass |
+| M1 | LLM layer: `LLMClient`, Anthropic + Ollama clients, router, call logging | Integration test calls both providers (skipped if unavailable); structured output validated |
+| M2 | Rules ingestion: parse → structure → chunk | `chunks.jsonl` has Rules 1–25, Definitions, Interpretations; all cross-refs resolve |
+| M3 | Indexing + hybrid retrieval + rule-ID lookup + definition expansion | Retrieval tests on 10 seed questions hit expected IDs in top 8 |
+| M4 | Cited answers + citation validation + CLI/API | Cart-path/penalty-area example answered correctly with 17.1d and 16.1a(2) cited |
+| M5 | Rules eval harness + 100-question gold set + report | Report generated; v1 targets met with Claude config; local-model results reported |
+| M6 | Physics package | 100% unit coverage on `physics/`; mypy strict clean |
+| M7 | Course data: Overpass client, cache, hole builder | Builds holes for 3 well-mapped public courses; graceful degradation on sparse data |
+| M8 | Conditions + player profile modules | Open-Meteo fetch + caching; profile validation |
+| M9 | Agent framework + sub-agents + `--no-llm-subagents` mode | Each sub-agent returns valid typed reports on fixtures |
+| M10 | Strategy agent, recommender, number-grounding guardrail, CLI/API, trace | End-to-end `caddie shot` returns a recommendation with breakdown and trace |
+| M11 | Caddie eval scenarios | Scenario pass rate reported; 100% number grounding |
+
+## Setup (for humans)
+```bash
+uv sync
+cp .env.example .env            # add ANTHROPIC_API_KEY
+ollama pull nomic-embed-text
+ollama pull qwen2.5:7b-instruct
+# put the Rules of Golf + Official Guide PDFs in data/raw/
+uv run caddie rules ingest
+uv run caddie rules ask "My ball is in a penalty area next to a cart path, what are my options?"
+uv run uvicorn ai_caddie.api.main:app --reload
+```
+
+## Out of scope for v1
+Web/mobile UI, live GPS, shot-log learning, putting/green-reading, multi-user accounts.
