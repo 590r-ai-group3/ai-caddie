@@ -32,7 +32,7 @@ In Claude Code, opened at the repo root, `/caddie what's the play on 3?` runs th
 | M0 scaffold | Partly: uv project, layout, `.gitignore`, pytest. No `caddie` console command, `.env.example` or `config/` yet. |
 | M1 LLM layer | Not started: only a direct Anthropic session (`agent/session.py`); no Ollama, router or call log. |
 | M2–M5 rules RAG | Not started. |
-| M6 physics | Done, in different modules from the spec (below). Coefficients live in `PlaysLikeConfig` / `StrategyConfig`, not `config/physics.yaml`; mypy not run. |
+| M6 physics | Done, in different modules from the spec (below), plus a ball-flight model (`caddie/flight.py`: drag, spin lift, wind by height, air density) fitted to TrackMan's 2023 tour averages, which now drives plays-like and wind drift. Coefficients live in `FlightCoefficients` / `PlaysLikeConfig` / `StrategyConfig`, not `config/physics.yaml`; mypy not run. |
 | M7 course data | Done for 2 courses (Cedar Hills, Augusta) including overrides, doglegs and hazards; spec asks for 3. |
 | M8 conditions + player | Done, plus 1 m USGS lidar elevation (the spec planned Open-Meteo elevation, which is too coarse for golf). |
 | M9 sub-agents | Built differently: one caddie with five tools instead of LLM sub-agents. |

@@ -31,6 +31,10 @@ class Club(BaseModel):
     carry_sd_yards: float | None = Field(default=None, ge=0)  # 1 standard deviation, long/short
     side_sd_yards: float | None = Field(default=None, ge=0)  # 1 standard deviation, left/right
     side_bias_yards: float = 0.0  # average miss, + right of target, - left
+    # Launch conditions for the ball-flight model (from a launch monitor). Optional: missing ones
+    # come from TrackMan LPGA Tour averages for the club; ball speed is always set to match carry.
+    launch_deg: float | None = Field(default=None, gt=0, lt=60)
+    spin_rpm: float | None = Field(default=None, gt=0, lt=15000)
 
     @property
     def key(self) -> str:

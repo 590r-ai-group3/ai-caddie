@@ -113,3 +113,16 @@ def test_mirrored_crosswinds_mirror_the_drift_and_headwind_has_none(ctx):  # noq
         drifts[name] = a.wind_drift_yards
     assert drifts["left"] > 0 and drifts["left"] == pytest.approx(-drifts["right"], abs=0.2)
     assert abs(drifts["head"]) < 0.2
+
+
+def test_flight_drift_is_used_when_clubs_have_launch_data(ctx):  # noqa: F811
+    from ai_caddie.caddie.course.strategy import AimWind
+    from ai_caddie.caddie.plays_like import club_launch
+
+    hole, ball, _ = _approach(ctx)
+    bearing = ctx.course.projector.true_bearing(ball, hole.pin)
+    launches = {c.name: club_launch(c, 1.225)[0] for c in ctx.player.clubs}
+    wind = AimWind(from_deg=bearing - 90, speed_10m_ms=6.7, density_kg_m3=1.225, launches=launches)
+    a = best_aim(ctx.course, hole, ctx.player, ball, approach_club=ctx.player.club("7i"),
+                 config=StrategyConfig(grid_m=1000), wind=wind)
+    assert a.wind_drift_yards > 5 and any("ball-flight model" in n for n in a.notes)

@@ -18,6 +18,7 @@ import httpx
 from shapely.geometry import Point
 
 from ..conditions import Weather
+from ..conditions.physics import RHO_SEA_LEVEL_STD
 from ..course.models import Course, Hole
 from ..course.plays_like import shot_plays_like
 from ..course.queries import (
@@ -31,7 +32,7 @@ from ..course.queries import (
 from ..course.strategy import AimWind, best_aim
 from ..elevation import ElevationService, ElevationUnavailable
 from ..player import PlayerProfile
-from ..plays_like import PlaysLikeConfig
+from ..plays_like import PlaysLikeConfig, club_launch
 
 WEATHER_MAX_AGE_S = 30 * 60
 WEATHER_STALE_OK_S = 3 * 60 * 60  # if a refresh fails, keep using a reading up to this old
@@ -231,7 +232,12 @@ def aim(ctx: CaddieContext, hole: str, yards_out=None, offset_yards=None, lat=No
     scale = p.actual_yards / p.plays_like_yards if p.plays_like_yards > 0 else 1.0
     approach = None if to_pin.club.out_of_range else ctx.player.club(to_pin.club.club)
     w = to_pin.conditions.wind
-    wind = AimWind(from_deg=w.wind_from_deg, speed_10m_ms=w.speed_10m_ms, alpha=w.alpha)
+    launches = None
+    if (ctx.config or PlaysLikeConfig()).model == "flight":
+        ref = ctx.player.carries_measured.density().density_kg_m3 if ctx.player.carries_measured else RHO_SEA_LEVEL_STD
+        launches = {c.name: cl[0] for c in ctx.player.clubs if (cl := club_launch(c, ref)) is not None}
+    wind = AimWind(from_deg=w.wind_from_deg, speed_10m_ms=w.speed_10m_ms, alpha=w.alpha,
+                   density_kg_m3=to_pin.conditions.air.density_kg_m3, launches=launches)
     a = best_aim(ctx.course, h, ctx.player, start, distance_scale=scale, approach_club=approach, wind=wind)
     target = Point(*ctx.course.projector.to_local(a.aim_lat, a.aim_lon))
     extra: list[str] = []
