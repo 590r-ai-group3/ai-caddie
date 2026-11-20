@@ -1,0 +1,9 @@
+# What `python -m ai_caddie.caddie.agent.cli` (and the /caddie command) plays.
+course:
+  name: Cedar Hills Golf Club, Cedar Hills, Utah
+  lat: 40.4266966      # Nominatim geocode of the name above, 2026-11-18
+  lon: -111.76653
+  overrides: data/courses/cedar-hills-ut.yaml
+  features: data/courses/cedar-hills-ut.features.yaml   # trees / water / bunkers traced in the UI
+  sub_course: null
+player: data/players/me.yaml

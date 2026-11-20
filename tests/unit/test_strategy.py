@@ -1,0 +1,70 @@
+"""Aim selection: hazards push the target away; no hazards keep it on the pin. Synthetic geometry."""
+import json
+
+import pytest
+from shapely.geometry import Point, box
+
+from ai_caddie.caddie.agent import run_tool
+from ai_caddie.caddie.course.models import Feature, FeatureKind
+from ai_caddie.caddie.course.strategy import Z_LONG, Z_SIDE, StrategyConfig, best_aim
+
+from .test_agent import ctx  # noqa: F401  (fixture)
+
+NONE = dict.fromkeys(["yards_out", "offset_yards", "lat", "lon"])
+
+
+def test_sample_grid_is_standard_normal():
+    assert len(Z_LONG) == 225 and abs(Z_LONG.mean()) < 1e-9 and Z_SIDE.std() == pytest.approx(1.0, abs=0.05)
+
+
+def test_pin_near_a_right_bunker_aims_left_of_it(ctx):  # noqa: F811
+    # Fixture hole 1: pin 5 m right of the green centre, bunker just right of the green.
+    hole = ctx.course.hole("1")
+    ball = Point(hole.pin.x, hole.pin.y - 137)  # ~150 yd short, straight on
+    a = best_aim(ctx.course, hole, ctx.player, ball, approach_club=ctx.player.club("7i"))
+    assert a.mode == "approach" and a.aim_side_of_line == "left" and a.expected_cost <= a.baseline_cost
+
+
+def test_water_right_of_the_green_pushes_the_aim_left(ctx):  # noqa: F811
+    hole = ctx.course.hole("1")
+    g = hole.green.geom
+    _minx, miny, maxx, maxy = g.bounds
+    water = Feature("w-test", FeatureKind.WATER, {}, box(maxx, miny - 20, maxx + 40, maxy + 20))
+    hole.hazards.append(water)
+    try:
+        ball = Point(hole.pin.x, hole.pin.y - 137)
+        a = best_aim(ctx.course, hole, ctx.player, ball, approach_club=ctx.player.club("7i"))
+        assert a.aim_side_of_line == "left" and a.expected_cost < a.baseline_cost
+        at_pin_water = best_aim(ctx.course, hole, ctx.player, ball, approach_club=ctx.player.club("7i"),
+                                config=StrategyConfig(grid_m=1000))  # only the pin as a candidate
+        assert a.outcomes.water < at_pin_water.outcomes.water
+    finally:
+        hole.hazards.remove(water)
+
+
+def test_aim_tool_from_tee_and_approach(ctx):  # noqa: F811
+    tee = json.loads(run_tool(ctx, "aim", NONE | {"hole": "1"})[0])
+    assert tee["aim"]["mode"] == "tee_or_layup" and tee["club"]["club"] in {"Driver", "7i", "PW"}
+    assert len(tee["_ellipses"]["1sd"]) == 37
+    app = json.loads(run_tool(ctx, "aim", NONE | {"hole": "1", "yards_out": 150})[0])
+    assert app["aim"]["mode"] == "approach" and app["aim"]["dispersion_source"] == "profile"  # 7i has spread
+    assert sum(app["aim"]["outcomes"].values()) == pytest.approx(1.0, abs=0.01)
+
+
+def test_approach_aim_reuses_the_pin_elevation(ctx):  # noqa: F811
+    asked = []
+    provider = ctx.elevation.providers[0]
+    real = provider.fetch
+
+    def spy(points):
+        asked.extend(points)
+        return real(points)
+
+    provider.fetch = spy
+    r = json.loads(run_tool(ctx, "aim", NONE | {"hole": "1", "yards_out": 150})[0])
+    key = lambda p: (round(p[0], 6), round(p[1], 6))
+    distinct = {key(p) for p in asked}
+    aim_point = key((r["aim"]["aim_lat"], r["aim"]["aim_lon"]))
+    assert r["aim"]["aim_offset_from_pin_yards"] >= 2  # the aim really is off the pin here
+    assert len(distinct) <= 2 and aim_point not in distinct  # ball and pin only
+    assert any("taken from the pin" in n for n in r["notes"])

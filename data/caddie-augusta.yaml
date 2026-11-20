@@ -1,0 +1,10 @@
+# Augusta National in the caddie UI (pick it from the course menu).
+course:
+  name: Augusta National Golf Club, Augusta, Georgia
+  lat: 33.500558       # same point the Augusta regression test uses (Nominatim, 2026-11-18)
+  lon: -82.0225816
+  overrides: data/courses/augusta-national.yaml
+  features: data/courses/augusta-national.features.yaml   # trees / water / bunkers traced in the UI
+  sub_course: null     # the Par 3 Course is split off automatically
+player: data/players/me.yaml
+tee_set: masters       # Augusta's card only has the Masters tees (7,565 yd)
