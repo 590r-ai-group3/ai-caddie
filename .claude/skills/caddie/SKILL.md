@@ -20,7 +20,7 @@ uv run python -m ai_caddie.caddie.agent.cli <tool> [options]
 |---|---|---|
 | `hole_overview` | `--hole N` | par, card yards, distance to pin and front/centre/back of green from the player's tee, elevation change, doglegs (left/right, turn angle, yards from the tee to the corner; empty = straight), hazards within reach |
 | `shot` | `--hole N` plus a position: none (= the tee), or `--yards-out Y [--offset X]` (X: + right / - left of the hole line), or `--lat --lon`; optional `--club NAME` | plays-like yardage with the elevation/wind/air breakdown, suggested club with neighbours and margin, crosswind, green distances, hazards on the line, notes |
-| `aim` | same position options as `shot` | the best target from the player's miss pattern and the hazards: approach = a spot on the green (how far from the pin, which side); tee/lay-up = club and landing spot vs the hole line. Chance of each outcome (green/fairway/rough/bunker/water) and how much better it is than aiming at the pin or straight down the line |
+| `aim` | same position options as `shot` | the best target from the player's miss pattern and the hazards: approach = a spot on the green (how far from the pin, which side); tee/lay-up = club and landing spot vs the hole line. Chance of each outcome (green/fairway/rough/bunker/water) and how much better it is than aiming at the pin or straight down the line. Allows for crosswind: `wind_drift_yards` is how far the wind should move the ball from the aim point (+ right), so the aim sits upwind |
 | `bag` | | clubs, carries, apex, dispersion, profile gaps |
 | `conditions` | `[--refresh]` | weather at the course |
 
@@ -44,6 +44,7 @@ command. Available configs are `data/caddie*.yaml`. Run the commands from the re
   chances and stroke comparison are approximate: use them to explain the choice ("aim 6 yd left of
   the pin: it takes the right bunker mostly out of play"), not as exact predictions. If it used the
   default spread (no dispersion in the profile), say the target is based on a typical amateur's misses.
+  When the aim allows for wind drift, say so plainly ("aim 8 left, the wind brings it back to the pin").
 - Your job on top of the numbers is judgement: which club and where to aim given the hazards, the
   safe miss, when to lay up. Think like a caddie who wants the player to make a confident swing.
   On par 4s and 5s from the tee, the pin is out of reach. Plan the tee shot around the hazards and

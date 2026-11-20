@@ -28,7 +28,7 @@ from ..course.queries import (
     point_yards_out,
     tee_position,
 )
-from ..course.strategy import best_aim
+from ..course.strategy import AimWind, best_aim
 from ..elevation import ElevationService, ElevationUnavailable
 from ..player import PlayerProfile
 from ..plays_like import PlaysLikeConfig
@@ -230,7 +230,9 @@ def aim(ctx: CaddieContext, hole: str, yards_out=None, offset_yards=None, lat=No
     p = to_pin.plays_like
     scale = p.actual_yards / p.plays_like_yards if p.plays_like_yards > 0 else 1.0
     approach = None if to_pin.club.out_of_range else ctx.player.club(to_pin.club.club)
-    a = best_aim(ctx.course, h, ctx.player, start, distance_scale=scale, approach_club=approach)
+    w = to_pin.conditions.wind
+    wind = AimWind(from_deg=w.wind_from_deg, speed_10m_ms=w.speed_10m_ms, alpha=w.alpha)
+    a = best_aim(ctx.course, h, ctx.player, start, distance_scale=scale, approach_club=approach, wind=wind)
     target = Point(*ctx.course.projector.to_local(a.aim_lat, a.aim_lon))
     extra: list[str] = []
     if a.mode == "approach":

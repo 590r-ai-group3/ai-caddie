@@ -68,3 +68,48 @@ def test_approach_aim_reuses_the_pin_elevation(ctx):  # noqa: F811
     assert r["aim"]["aim_offset_from_pin_yards"] >= 2  # the aim really is off the pin here
     assert len(distinct) <= 2 and aim_point not in distinct  # ball and pin only
     assert any("taken from the pin" in n for n in r["notes"])
+
+
+def _approach(ctx, wind=None, club="7i"):  # noqa: F811
+    hole = ctx.course.hole("1")
+    ball = Point(hole.pin.x, hole.pin.y - 137)  # ~150 yd short, straight on
+    return hole, ball, best_aim(ctx.course, hole, ctx.player, ball, approach_club=ctx.player.club(club), wind=wind)
+
+
+def test_crosswind_moves_the_aim_upwind_and_the_spread_downwind(ctx):  # noqa: F811
+    from ai_caddie.caddie.conditions.physics import shot_wind
+    from ai_caddie.caddie.course.strategy import AimWind
+
+    hole, ball, calm = _approach(ctx)
+    bearing = ctx.course.projector.true_bearing(ball, hole.pin)
+    from_left = AimWind(from_deg=bearing - 90, speed_10m_ms=6.7)  # ~15 mph, blowing left to right
+    _, _, windy = _approach(ctx, from_left)
+    assert calm.wind_drift_yards == 0 and calm.crosswind_mph == 0
+    assert windy.crosswind_mph > 0 and windy.wind_drift_yards > 1  # pushes the ball right
+    assert windy.aim_lateral_yards < calm.aim_lateral_yards  # so aim further left
+    assert any("crosswind" in n for n in windy.notes)
+    # Same sign and size as the shot's own crosswind number (club apex, power-law profile).
+    sw = shot_wind(6.7, from_left.from_deg, bearing, ctx.player.club("7i").apex_m)
+    assert windy.crosswind_mph == pytest.approx(sw.crosswind_mph, abs=1.5)
+    # The spread rings are centred where the ball finishes, right of the aim point.
+    from shapely.geometry import Polygon
+    ring = Polygon([ctx.course.projector.to_local(lat, lon) for lat, lon in windy.ellipse_1sd])
+    aim = Point(*ctx.course.projector.to_local(windy.aim_lat, windy.aim_lon))
+    dx, dy = aim.x - ball.x, aim.y - ball.y
+    right = ((ring.centroid.x - aim.x) * dy - (ring.centroid.y - aim.y) * dx) / (dx * dx + dy * dy) ** 0.5
+    assert right / 0.9144 == pytest.approx(windy.wind_drift_yards, abs=1.0)
+
+
+def test_mirrored_crosswinds_mirror_the_drift_and_headwind_has_none(ctx):  # noqa: F811
+    from ai_caddie.caddie.course.strategy import AimWind
+
+    hole, ball, _ = _approach(ctx)
+    bearing = ctx.course.projector.true_bearing(ball, hole.pin)
+    cfg_only_pin = StrategyConfig(grid_m=1000)  # aim fixed at the pin: compare drift alone
+    drifts = {}
+    for name, frm in {"left": bearing - 90, "right": bearing + 90, "head": bearing}.items():
+        a = best_aim(ctx.course, hole, ctx.player, ball, approach_club=ctx.player.club("7i"), config=cfg_only_pin,
+                     wind=AimWind(from_deg=frm, speed_10m_ms=4.5))
+        drifts[name] = a.wind_drift_yards
+    assert drifts["left"] > 0 and drifts["left"] == pytest.approx(-drifts["right"], abs=0.2)
+    assert abs(drifts["head"]) < 0.2

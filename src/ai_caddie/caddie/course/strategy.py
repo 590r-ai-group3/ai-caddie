@@ -11,6 +11,10 @@ candidate with the lowest mean cost wins.
 - Tee / lay-up (out of range): each club is tried at its own distance across
   an arc of directions; cost is the landing type plus the distance still left.
 
+Crosswind (optional `wind`) moves every sample sideways by a rule-of-thumb
+drift for that club and direction, so the best target shifts upwind and the
+reported ellipses show where the balls finish, not where they were aimed.
+
 The stroke costs are rough strokes-gained-style penalties (StrategyConfig),
 not a fitted model: good for ranking targets, not for quoting expected scores.
 """
@@ -26,6 +30,8 @@ from pydantic import BaseModel
 from shapely.geometry import Point
 from shapely.ops import unary_union
 
+from ..conditions.models import MPH_PER_MS
+from ..conditions.physics import WIND_ALPHA_OPEN, effective_wind
 from ..player import Club, PlayerProfile
 from .models import Course, FeatureKind, Hole
 
@@ -52,9 +58,22 @@ class StrategyConfig(BaseModel):
     out_of_bounds: float = 2.00  # stroke and distance
     putt_per_yd: float = 0.008  # on the green: farther from the pin costs more putts
     remaining_per_yd: float = 0.006  # tee/lay-up: each yard still to go
+    # Crosswind drift as % of shot distance per mph of crosswind (averaged up to the club's apex).
+    # Published rules of thumb disagree a lot: ~0.25 to ~1.5 yd per mph on a 150 yd shot
+    # (golf wind calculators; "10 mph moves a 250 yd drive 10-15 yd" from launch-monitor data).
+    # 0.6% (0.9 yd/mph at 150 yd, 15 yd for a 250 yd drive in 10 mph) sits mid-range. Replace it
+    # with a ball-flight model or measured drift when available.
+    crosswind_drift_pct_per_mph: float = 0.6
     grid_m: float = 2.0  # approach candidate spacing
     arc_deg: float = 24.0  # tee/lay-up: +/- this many degrees around the hole direction
     arc_step_deg: float = 2.0
+
+
+class AimWind(BaseModel):
+    """Wind for the aim search: the 10 m forecast, scaled to each club's apex internally."""
+    from_deg: float  # true bearing the wind blows from
+    speed_10m_ms: float
+    alpha: float = WIND_ALPHA_OPEN
 
 
 class Outcomes(BaseModel):
@@ -83,6 +102,8 @@ class Aim(BaseModel):
     side_sd_yards: float
     long_sd_yards: float
     dispersion_source: Literal["profile", "default"]
+    crosswind_mph: float  # for the chosen shot, at its club's apex; + pushes right
+    wind_drift_yards: float  # where the wind moves the ball from the aim point; + right
     ellipse_1sd: list[tuple[float, float]]  # [lat, lon] ring: ~39% of shots inside
     ellipse_2sd: list[tuple[float, float]]  # ~86% of shots inside
     notes: list[str]
@@ -170,6 +191,30 @@ def _lateral(origin: Point, toward: Point, p: tuple[float, float]) -> float:
     return ((p[0] - origin.x) * dy - (p[1] - origin.y) * dx) / n  # + right
 
 
+class _Drift:
+    """Sideways wind drift (metres, + right of the line of play) for a club and shot direction."""
+
+    def __init__(self, course: Course, ball: Point, wind: AimWind | None, cfg: StrategyConfig) -> None:
+        self.wind, self.cfg = wind, cfg
+        # True bearing of the local +y axis here (local grid north vs true north).
+        self.north = course.projector.true_bearing(ball, Point(ball.x, ball.y + 100.0)) if wind else 0.0
+        self.no_apex: set[str] = set()
+
+    def crosswind_mph(self, club: Club, dx: float, dy: float) -> float:
+        if self.wind is None or self.wind.speed_10m_ms <= 0:
+            return 0.0
+        if club.apex_m is None:
+            self.no_apex.add(club.name)
+            return 0.0
+        eff_mph = effective_wind(self.wind.speed_10m_ms, club.apex_m, self.wind.alpha) * MPH_PER_MS
+        bearing = math.degrees(math.atan2(dx, dy)) + self.north
+        return -eff_mph * math.sin(math.radians(self.wind.from_deg - bearing))  # same sign rule as shot_wind
+
+    def metres(self, club: Club, ball: Point, aim: tuple[float, float]) -> float:
+        dx, dy = aim[0] - ball.x, aim[1] - ball.y
+        return self.cfg.crosswind_drift_pct_per_mph / 100 * self.crosswind_mph(club, dx, dy) * math.hypot(dx, dy)
+
+
 def _point_on_line_at(hole: Hole, ball: Point, dist_m: float) -> Point:
     """First point along the hole line (past the ball) whose straight distance from the ball is dist_m."""
     s0 = hole.line.project(ball)
@@ -187,15 +232,17 @@ def best_aim(
     distance_scale: float = 1.0,
     approach_club: Club | None = None,
     config: StrategyConfig | None = None,
+    wind: AimWind | None = None,
 ) -> Aim:
     """Lowest-expected-cost target from `ball`.
 
     distance_scale converts club yardages to actual yards today (actual / plays-like for the
     shot, from the plays-like model). approach_club: the club the plays-like model picked for
-    the pin; if given, the approach search is used.
+    the pin; if given, the approach search is used. wind: if given, crosswind drift is applied.
     """
     cfg = config or StrategyConfig()
     ground = _Ground(hole)
+    drift = _Drift(course, ball, wind, cfg)
     pin = hole.pin
     notes: list[str] = []
     if hole.green is None and approach_club is not None:
@@ -207,12 +254,16 @@ def best_aim(
         g = hole.green.geom
         minx, miny, maxx, maxy = g.bounds
         xs, ys = np.meshgrid(np.arange(minx, maxx, cfg.grid_m), np.arange(miny, maxy, cfg.grid_m))
-        inside = shapely.contains_xy(g.buffer(2.0), xs.ravel(), ys.ravel())
+        # In a crosswind the best target can be off the green (the wind brings the ball back on).
+        reach = 2.0 + abs(drift.metres(approach_club, ball, (pin.x, pin.y)))
+        minx, miny, maxx, maxy = minx - reach, miny - reach, maxx + reach, maxy + reach
+        xs, ys = np.meshgrid(np.arange(minx, maxx, cfg.grid_m), np.arange(miny, maxy, cfg.grid_m))
+        inside = shapely.contains_xy(g.buffer(reach), xs.ravel(), ys.ravel())
         cands = [(float(x), float(y)) for x, y in zip(xs.ravel()[inside], ys.ravel()[inside], strict=True)]
         cands.append((pin.x, pin.y))
 
         def score(a: tuple[float, float]) -> tuple[float, np.ndarray]:
-            x, y = _samples(ball, a, side * M_PER_YD, long_ * M_PER_YD, bias * M_PER_YD)
+            x, y = _samples(ball, a, side * M_PER_YD, long_ * M_PER_YD, bias * M_PER_YD + drift.metres(approach_club, ball, a))
             k = ground.classify(x, y)
             return float(_cost(k, x, y, pin, cfg, approach=True).mean()), k
 
@@ -234,7 +285,7 @@ def best_aim(
             for deg in np.arange(-cfg.arc_deg, cfg.arc_deg + 1e-9, cfg.arc_step_deg):
                 h = heading + math.radians(deg)
                 a = (ball.x + reach_m * math.cos(h), ball.y + reach_m * math.sin(h))
-                x, y = _samples(ball, a, side * M_PER_YD, long_ * M_PER_YD, bias * M_PER_YD)
+                x, y = _samples(ball, a, side * M_PER_YD, long_ * M_PER_YD, bias * M_PER_YD + drift.metres(club, ball, a))
                 k = ground.classify(x, y)
                 c = float(_cost(k, x, y, pin, cfg, approach=False).mean())
                 entry = (c, k, a, club, side, long_, bias, from_profile_c, centre)
@@ -255,6 +306,14 @@ def best_aim(
             notes.append("no fairway mapped on this hole: every non-hazard landing counts as rough")
 
     lat_yd = lat_m / M_PER_YD
+    cross = drift.crosswind_mph(approach_club, aim[0] - ball.x, aim[1] - ball.y)
+    drift_m = drift.metres(approach_club, ball, aim)
+    if abs(drift_m) >= M_PER_YD:
+        notes.append(f"aim allows for the crosswind ({abs(cross):.0f} mph): it should move the ball about "
+                     f"{abs(drift_m) / M_PER_YD:.0f} yd {'right' if drift_m > 0 else 'left'} of the aim point "
+                     f"(rule-of-thumb drift, {cfg.crosswind_drift_pct_per_mph}% of distance per mph)")
+    if drift.no_apex:
+        notes.append(f"no apex_ft for {', '.join(sorted(drift.no_apex))}: crosswind not applied for those clubs")
     if not from_profile:
         notes.append(f"no dispersion in the profile for {approach_club.name}: used a default spread "
                      f"({cfg.default_side_frac:.0%} of distance side to side, {cfg.default_long_frac:.0%} long/short)")
@@ -275,7 +334,9 @@ def best_aim(
         side_sd_yards=round(side, 1),
         long_sd_yards=round(long_, 1),
         dispersion_source="profile" if from_profile else "default",
-        ellipse_1sd=_ellipse(course, ball, aim, side * M_PER_YD, long_ * M_PER_YD, bias * M_PER_YD, 1.0),
-        ellipse_2sd=_ellipse(course, ball, aim, side * M_PER_YD, long_ * M_PER_YD, bias * M_PER_YD, 2.0),
+        crosswind_mph=round(cross, 1),
+        wind_drift_yards=round(drift_m / M_PER_YD, 1),
+        ellipse_1sd=_ellipse(course, ball, aim, side * M_PER_YD, long_ * M_PER_YD, bias * M_PER_YD + drift_m, 1.0),
+        ellipse_2sd=_ellipse(course, ball, aim, side * M_PER_YD, long_ * M_PER_YD, bias * M_PER_YD + drift_m, 2.0),
         notes=notes,
     )
