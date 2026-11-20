@@ -1,0 +1,59 @@
+# Manual overrides for Cedar Hills Golf Club (Cedar Hills, UT).
+# Fill in only what OSM gets wrong or lacks; everything else comes from OSM.
+# Coordinates are [lat, lon]. Get them by right-clicking in Google Maps or
+# from openstreetmap.org (right-click > "Show address").
+#
+# Per hole: par, scorecard_yards {tee set: yards}, tees {tee set: [lat, lon]}
+# (only when no mapped tee matches a set), line [[lat, lon], ...] tee -> green,
+# pin [lat, lon].
+#
+# Ratings (men's, rating/slope) from the same source: black 71.2/134,
+# blue 69.3/131, white 67.1/123, red 63.2/114. Card par 71.
+# Red hole 18 is omitted: the source lists it as both 253 and 284 yd.
+
+scorecard_source: "BlueGolf detailed scorecard, https://course.bluegolf.com/bluegolf/course/course/cedarhillsgcut/detailedscorecard.htm (retrieved 2026-11-18; supplied by the player)"
+
+holes:
+  1:
+    scorecard_yards: {black: 378, blue: 367, white: 353, red: 275}
+  2:
+    scorecard_yards: {black: 401, blue: 352, white: 330, red: 251}
+  3:
+    scorecard_yards: {black: 178, blue: 159, white: 129, red: 99}
+  4:
+    scorecard_yards: {black: 548, blue: 525, white: 500, red: 442}
+  5:
+    scorecard_yards: {black: 216, blue: 199, white: 175, red: 152}
+  6:
+    scorecard_yards: {black: 471, blue: 445, white: 421, red: 361}
+  7:
+    scorecard_yards: {black: 422, blue: 394, white: 359, red: 249}
+  8:
+    scorecard_yards: {black: 171, blue: 146, white: 125, red: 103}
+  9:
+    # Card yardages look stale: BlueGolf's own hole map puts its black tee at
+    # this same spot with "Center: 415", OSM's line from here is 419 yd, and
+    # the straight-line distance to the green centre is 417 yd. Card values
+    # disabled 2026-11-18 (player's call) until the pro shop confirms them:
+    # scorecard_yards: {black: 517, blue: 484, white: 451, red: 417}
+    tees:
+      white: [40.42787, -111.76154]   # from the player, 2026-11-18; matches BlueGolf's black tee marker
+  10:
+    scorecard_yards: {black: 515, blue: 482, white: 466, red: 402}
+  11:
+    scorecard_yards: {black: 131, blue: 119, white: 102, red: 84}
+  12:
+    scorecard_yards: {black: 400, blue: 366, white: 339, red: 311}
+  13:
+    scorecard_yards: {black: 364, blue: 348, white: 324, red: 288}
+  14:
+    scorecard_yards: {black: 321, blue: 300, white: 268, red: 237}
+  15:
+    scorecard_yards: {black: 216, blue: 182, white: 147, red: 123}
+  16:
+    scorecard_yards: {black: 356, blue: 334, white: 309, red: 243}
+  17:
+    scorecard_yards: {black: 395, blue: 371, white: 354, red: 272}
+  18:
+    par: 4   # card par 4, confirmed by the player 2026-11-18; OSM tags par 5 (wrong)
+    scorecard_yards: {black: 415, blue: 391, white: 343}
