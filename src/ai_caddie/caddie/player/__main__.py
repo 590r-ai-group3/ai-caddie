@@ -20,13 +20,13 @@ def main(argv: list[str] | None = None) -> None:
         print(f"  carries measured at {m.elevation_m:g} m, {m.temperature_c:g} C"
               f"{' (' + m.description + ')' if m.description else ''}: air {d.ratio_to_sea_level_std:.3f} of sea-level std")
     if p.clubs:
-        print(f"{'Club':<10} {'Carry':>6} {'Total':>6} {'Apex ft':>7} {'Carry SD':>8} {'Side SD':>7} {'Bias':>5}")
+        print(f"{'Club':<10} {'Carry':>6} {'Total':>6} {'Apex ft':>7} {'Land':>5} {'Carry SD':>8} {'Side SD':>7} {'Bias':>5}")
 
         def f(v: float | None, spec: str) -> str:
             return "-" if v is None else format(v, spec)
 
         for c in p.clubs:
-            print(f"{c.name:<10} {c.carry_yards:>6.0f} {f(c.total_yards, '.0f'):>6} {f(c.apex_ft, '.0f'):>7} "
+            print(f"{c.name:<10} {c.carry_yards:>6.0f} {f(c.total_yards, '.0f'):>6} {f(c.apex_ft, '.0f'):>7} {f(c.land_angle_deg, '.0f'):>5} "
                   f"{f(c.carry_sd_yards, '.0f'):>8} {f(c.side_sd_yards, '.0f'):>7} {c.side_bias_yards:>+5.0f}")
     for w in p.warnings():
         print(f"  ! {w}")

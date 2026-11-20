@@ -17,11 +17,15 @@
 #       The source doesn't say carry or total. Used as carry for irons and
 #       wedges, which roll little; for the driver it's clearly carry + roll,
 #       so it's total_yards there.
-#  [AP] No published apex-by-club data for amateurs was found. TrackMan tour
-#       data puts max height at about 30 yd (90 ft) for every club
-#       (https://golf.com/gear/this-is-how-high-pro-golfers-hit-their-clubs/).
-#       That's used as a stand-in. Amateurs usually fly it lower, but wind
-#       grows only slowly with apex (~6% between 20 and 30 m), so the error is small.
+#  [LP] Apex and landing angle per club: TrackMan 2023 LPGA Tour averages
+#       ("Max Height" and "Land Angle" columns), published 2024-05-02 at
+#       https://www.trackman.com/blog/golf/introducing-updated-tour-averages
+#       No per-club amateur table was found; the LPGA one is the closest match to
+#       a ~15-handicap man: driver club speed 96 mph (amateur men ~94 mph) and
+#       ball speed 143 mph (the [TM] amateur above: 133 mph), against 115 / 171
+#       mph on the PGA Tour. Max height converted from yards (x3 ft).
+#       GW, SW and LW aren't in the table: they copy PW. Real wedges land steeper
+#       than 48 deg, so slopes are slightly overstated for them.
 # Left out: 3-wood and 3-hybrid. [SS] gives 215 and 197, which are probably
 # totals and would put them past the [TM] driver carry; add your own.
 # Dispersion is left out too: no published per-club amateur source was found.
@@ -41,16 +45,16 @@ carries_measured:
   temperature_c: 15
 
 clubs:
-  - {name: Driver, carry_yards: 195, total_yards: 236, apex_ft: 90}   # carry [TM], total [SS], apex [AP]
-  - {name: 4i, carry_yards: 186, apex_ft: 90}                         # [SS], apex [AP]
-  - {name: 5i, carry_yards: 169, apex_ft: 90}
-  - {name: 6i, carry_yards: 162, apex_ft: 90}
-  - {name: 7i, carry_yards: 154, apex_ft: 90}
-  - {name: 8i, carry_yards: 146, apex_ft: 90}
-  - {name: 9i, carry_yards: 136, apex_ft: 90}
-  - {name: PW, carry_yards: 121, apex_ft: 90}
-  - {name: GW, carry_yards: 104, apex_ft: 90}
-  - {name: SW, carry_yards: 84, apex_ft: 90}
-  - {name: LW, carry_yards: 75, apex_ft: 90}
+  - {name: Driver, carry_yards: 195, total_yards: 236, apex_ft: 78, land_angle_deg: 36}  # carry [TM], total [SS], flight [LP]
+  - {name: 4i, carry_yards: 186, apex_ft: 75, land_angle_deg: 43}   # carry [SS], flight [LP]
+  - {name: 5i, carry_yards: 169, apex_ft: 75, land_angle_deg: 45}
+  - {name: 6i, carry_yards: 162, apex_ft: 75, land_angle_deg: 46}
+  - {name: 7i, carry_yards: 154, apex_ft: 78, land_angle_deg: 47}
+  - {name: 8i, carry_yards: 146, apex_ft: 81, land_angle_deg: 47}
+  - {name: 9i, carry_yards: 136, apex_ft: 81, land_angle_deg: 48}
+  - {name: PW, carry_yards: 121, apex_ft: 81, land_angle_deg: 48}
+  - {name: GW, carry_yards: 104, apex_ft: 81, land_angle_deg: 48}   # flight copied from PW
+  - {name: SW, carry_yards: 84, apex_ft: 81, land_angle_deg: 48}    # flight copied from PW
+  - {name: LW, carry_yards: 75, apex_ft: 81, land_angle_deg: 48}    # flight copied from PW
 #  Optional per club: carry_sd_yards, side_sd_yards (1 standard deviation:
 #  ~2/3 of shots within +/- this), side_bias_yards (+ right, - left).

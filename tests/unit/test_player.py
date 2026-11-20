@@ -86,3 +86,13 @@ def test_shot_conditions_uses_club_apex(profile):
         shot_conditions(course, hole, wx, svc, club=profile.club("pw"))
     with pytest.raises(ValueError, match="exactly one"):
         shot_conditions(course, hole, wx, svc)
+
+
+def test_shipped_profile_has_flight_numbers_for_every_club():
+    """Wind needs apex and slopes need landing angle; the placeholder profile supplies both per club."""
+    from pathlib import Path
+
+    p = PlayerProfile.from_yaml(Path(__file__).parents[2] / "data" / "players" / "me.yaml")
+    assert p.clubs and all(c.apex_ft and c.land_angle_deg for c in p.clubs)
+    angles = [c.land_angle_deg for c in p.clubs]  # longest club first: flatter landings
+    assert angles == sorted(angles) and angles[0] < 40 < angles[-1]
