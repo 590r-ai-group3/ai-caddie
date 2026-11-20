@@ -9,6 +9,45 @@ Two golf tools in one Python project:
 
 > This README is a build spec. An AI coding agent should implement it milestone by milestone (see [Build plan](#build-plan)), meeting each milestone's acceptance criteria before moving on.
 
+## Status: what's built so far
+
+The **AI caddie** (Part 2) has a working prototype on the `caddie-prototype` branch. The **rules assistant** (Part 1) is not started. The core principle holds throughout: every yardage, elevation and wind number comes from code; the LLM picks tools, judges and explains.
+
+**Try it**
+
+```bash
+uv sync
+uv run python -m ai_caddie.caddie.ui                  # map + chat at http://127.0.0.1:8765
+uv run python -m ai_caddie.caddie.ui --phone          # also open it from a phone on the same Wi-Fi
+uv run python -m ai_caddie.caddie.agent.cli shot --hole 4 --yards-out 160 --offset -8   # one tool, JSON out
+uv run --with pytest pytest -q                        # 104 tests
+```
+
+In Claude Code, opened at the repo root, `/caddie what's the play on 3?` runs the caddie on a Claude subscription (no API key). Courses are set up in `data/caddie.yaml` (Cedar Hills GC, Utah, the default) and `data/caddie-augusta.yaml`. The first run downloads each course's map and elevation into `data/processed/` (gitignored), which takes under a minute.
+
+**Against the build plan**
+
+| Milestone | State |
+|---|---|
+| M0 scaffold | Partly: uv project, layout, `.gitignore`, pytest. No `caddie` console command, `.env.example` or `config/` yet. |
+| M1 LLM layer | Not started: only a direct Anthropic session (`agent/session.py`); no Ollama, router or call log. |
+| M2–M5 rules RAG | Not started. |
+| M6 physics | Done, in different modules from the spec (below). Coefficients live in `PlaysLikeConfig` / `StrategyConfig`, not `config/physics.yaml`; mypy not run. |
+| M7 course data | Done for 2 courses (Cedar Hills, Augusta) including overrides, doglegs and hazards; spec asks for 3. |
+| M8 conditions + player | Done, plus 1 m USGS lidar elevation (the spec planned Open-Meteo elevation, which is too coarse for golf). |
+| M9 sub-agents | Built differently: one caddie with five tools instead of LLM sub-agents. |
+| M10 strategy | Mostly: aim recommender and caddie advice work. Missing: number-grounding guardrail, `--explain` trace, FastAPI. |
+| M11 caddie eval | Not started. |
+
+**Where it differs from the spec**
+
+- **Layout.** Physics is spread across `caddie/conditions/physics.py` (air density, wind at height), `caddie/plays_like.py` (plays-like and club choice) and `caddie/course/strategy.py` (dispersion and aim recommender), not a `caddie/physics/` package. Elevation is its own package, `caddie/elevation/`.
+- **Agents.** One caddie model with five tools (`hole_overview`, `shot`, `aim`, `bag`, `conditions`, in `caddie/agent/tools.py`) rather than course, conditions and player sub-agents. The tools already return typed, code-computed reports, so separate sub-agents haven't been needed yet. The rules agent would slot in as another tool.
+- **Interfaces.** A local web UI (stdlib server + Leaflet) and the `/caddie` Claude Code command instead of Typer + FastAPI. The UI and phone layout were listed as out of scope for v1 but were built to make testing on real holes practical.
+- **Player data.** `data/players/me.yaml` uses average 15-handicap amateur numbers (sources in the file) until real shot data exists.
+
+**Next up:** rules RAG (Part 1), on-course access (hosting or a tunnel, which also enables phone GPS), a shot log to replace the average club numbers, and the caddie eval scenarios.
+
 ---
 
 ## Tech stack
