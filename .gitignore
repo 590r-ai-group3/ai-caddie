@@ -1,0 +1,18 @@
+# Python / tooling
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Secrets
+.env
+
+# Downloaded data and caches (OSM responses, elevation grids, rules PDFs)
+data/raw/
+data/processed/
+logs/
+
+# OS
+.DS_Store
