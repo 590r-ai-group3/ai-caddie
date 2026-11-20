@@ -1,0 +1,56 @@
+# Your player profile. PLACEHOLDER NUMBERS: a published "average male amateur"
+# (about a 15 handicap), not you. Replace them with your own numbers when you
+# have them (a launch-monitor session or a few rounds with a GPS app).
+#
+#   uv run python -m ai_caddie.caddie.player data/players/me.yaml   # check it
+#
+# Units: yards for distances, feet for apex (what most launch monitors show).
+# Use TYPICAL shots, not your best: the median carry from a session is ideal.
+#
+# Sources (retrieved 2026-11-18):
+#  [TM] TrackMan Combine averages, male amateur "Average Golfer (14.5)", driver
+#       only: 195 yd carry (ball speed 133 mph, 12.6 deg launch, 3275 rpm).
+#       Via Hank Haney's TrackMan parameter sheet,
+#       https://hankhaney.com/app/uploads/2019/01/ball_data.pdf
+#  [SS] Shot Scope on-course averages, 15-handicap men, every club. Via GolfLink,
+#       https://www.golflink.com/instruction/average-distance-each-golf-club
+#       The source doesn't say carry or total. Used as carry for irons and
+#       wedges, which roll little; for the driver it's clearly carry + roll,
+#       so it's total_yards there.
+#  [AP] No published apex-by-club data for amateurs was found. TrackMan tour
+#       data puts max height at about 30 yd (90 ft) for every club
+#       (https://golf.com/gear/this-is-how-high-pro-golfers-hit-their-clubs/).
+#       That's used as a stand-in. Amateurs usually fly it lower, but wind
+#       grows only slowly with apex (~6% between 20 and 30 m), so the error is small.
+# Left out: 3-wood and 3-hybrid. [SS] gives 215 and 197, which are probably
+# totals and would put them past the [TM] driver carry; add your own.
+# Dispersion is left out too: no published per-club amateur source was found.
+
+name: me
+tee_set: white                      # matches scorecard_yards keys in data/courses/*.yaml
+home_course: Cedar Hills Golf Club
+
+# Neither source says what air its numbers were measured in. Both are mostly
+# near sea level, so this assumes standard sea-level air. At Cedar Hills
+# (about 1500 m), plays-like distances will add the altitude gain on top.
+# When you enter your own home-course numbers, change this to:
+#   {description: "on-course, Cedar Hills", elevation_m: 1500, temperature_c: 20}
+carries_measured:
+  description: "placeholder: published amateur averages, assumed sea-level standard air"
+  elevation_m: 0
+  temperature_c: 15
+
+clubs:
+  - {name: Driver, carry_yards: 195, total_yards: 236, apex_ft: 90}   # carry [TM], total [SS], apex [AP]
+  - {name: 4i, carry_yards: 186, apex_ft: 90}                         # [SS], apex [AP]
+  - {name: 5i, carry_yards: 169, apex_ft: 90}
+  - {name: 6i, carry_yards: 162, apex_ft: 90}
+  - {name: 7i, carry_yards: 154, apex_ft: 90}
+  - {name: 8i, carry_yards: 146, apex_ft: 90}
+  - {name: 9i, carry_yards: 136, apex_ft: 90}
+  - {name: PW, carry_yards: 121, apex_ft: 90}
+  - {name: GW, carry_yards: 104, apex_ft: 90}
+  - {name: SW, carry_yards: 84, apex_ft: 90}
+  - {name: LW, carry_yards: 75, apex_ft: 90}
+#  Optional per club: carry_sd_yards, side_sd_yards (1 standard deviation:
+#  ~2/3 of shots within +/- this), side_bias_yards (+ right, - left).
