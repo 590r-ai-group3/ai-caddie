@@ -5,14 +5,20 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+dist/
 
 # Secrets
 .env
 
-# Downloaded data and caches (OSM responses, elevation grids, rules PDFs)
-data/raw/
-data/processed/
+# Copyrighted source documents and downloaded/derived data (rules PDFs, OSM responses,
+# elevation grids, the rules index): never commit
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
 logs/
+evals/reports/*
+!evals/reports/.gitkeep
 
 # OS
 .DS_Store
