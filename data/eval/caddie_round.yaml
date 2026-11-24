@@ -1,0 +1,42 @@
+# One long conversation: six holes, twelve questions. Tests what happens as the chat grows, which is
+# where a small local context window (Ollama's num_ctx) starts to bite the single agent.
+#
+#   uv run python -m ai_caddie.caddie.compare --scenarios data/eval/caddie_round.yaml --no-think --num-ctx 4096
+
+config: data/caddie.yaml
+weather:
+  temperature_c: 22.0
+  relative_humidity_pct: 30.0
+  surface_pressure_hpa: 851.8
+  model_elevation_m: 1503.0
+  wind_speed_10m_ms: 5.0
+  wind_gusts_10m_ms: 8.0
+  wind_from_deg: 200.0
+
+scenarios:
+  - id: front-six
+    turns:
+      - say: "On the tee at 1, what's the play?"
+        expect: {hole: "1", tee: true, club: aim}
+      - say: "Found the fairway, 145 left."
+        expect: {hole: "1", yards_out: 145, club: aim}
+      - say: "On to 2. What do you like off the tee?"
+        expect: {hole: "2", tee: true, club: aim}
+      - say: "In the left rough, 120 out, about 10 left of the line."
+        expect: {hole: "2", yards_out: 120, offset_yards: -10, club: aim}
+      - say: "Hole 3 now, what's the club?"
+        expect: {hole: "3", tee: true, club: aim}
+      - say: "Number 4 tee, par 5. How should I play it?"
+        expect: {hole: "4", tee: true, club: aim}
+      - say: "Nice drive. 260 to the pin."
+        expect: {hole: "4", yards_out: 260, club: aim}
+      - say: "Laid up, now 95 out."
+        expect: {hole: "4", yards_out: 95, club: aim}
+      - say: "On the 5th tee, what do I hit?"
+        expect: {hole: "5", tee: true, club: aim}
+      - say: "Hole 6, what's the play off the tee?"
+        expect: {hole: "6", tee: true, club: aim}
+      - say: "Middle of the fairway, 180 left."
+        expect: {hole: "6", yards_out: 180, club: aim}
+      - say: "Go for the green or lay up?"
+        expect: {hole: "6", yards_out: 180, club: aim}

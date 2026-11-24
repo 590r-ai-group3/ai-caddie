@@ -150,6 +150,47 @@ class ApiChat:
         return self.session.ask(text)
 
 
+class PipelineChat:
+    """The sequential caddie (intake -> tools -> strategist -> writer) on Ollama or Claude."""
+
+    accepts_map = True  # gets the marked ball and the hole on screen as data, not as prompt text
+
+    def __init__(self, ctx: CaddieContext, model, split: bool = True) -> None:
+        from ..pipeline import CaddiePipeline
+
+        self.pipeline = CaddiePipeline(ctx, model, split=split)
+        self.name = f"Sequential caddie ({self.pipeline.name}, {model.name})"
+        self.lock = threading.Lock()
+
+    def reset(self, ctx: CaddieContext | None = None) -> None:
+        self.pipeline.reset(ctx)
+
+    def ask(self, text: str, ball: dict[str, float] | None = None, hole: str | None = None) -> str:
+        with self.lock:
+            r = self.pipeline.ask(text, ball=ball, hole=hole)
+        return r.text if not r.error else f"{r.text}\n\n({r.error})"
+
+
+class LocalAgentChat:
+    """The single tool-using agent on any ChatModel (e.g. a local Ollama model)."""
+
+    def __init__(self, ctx: CaddieContext, model) -> None:
+        from ..agent.loop import ToolAgent
+
+        self._make = lambda c: ToolAgent(model, c)
+        self.agent = self._make(ctx)
+        self.name = f"Single agent ({model.name})"
+        self.lock = threading.Lock()
+
+    def reset(self, ctx: CaddieContext | None = None) -> None:
+        self.agent = self._make(ctx or self.agent.ctx)
+
+    def ask(self, text: str) -> str:
+        with self.lock:
+            r = self.agent.ask(text)
+        return r.text or f"({r.error})"
+
+
 # ---- HTTP -------------------------------------------------------------------------
 
 def course_configs(data_dir: str | Path = "data") -> dict[str, dict[str, str]]:
@@ -192,7 +233,9 @@ class App:
                 self.contexts[config] = self._loader(config)
             self.ctx, self.config_path = self.contexts[config], config
             self.geojson = course_geojson(self.ctx.course)
-            if self.chat:
+            if isinstance(self.chat, (PipelineChat, LocalAgentChat)):
+                self.chat.reset(self.ctx)  # a new conversation on the new course
+            elif self.chat:
                 self.chat.reset()  # a new conversation for the new course
         return 200, {"ok": True}
 
@@ -263,6 +306,13 @@ class App:
             text = str(body.get("message", "")).strip()
             if not text:
                 return 400, {"error": "empty message"}
+            if getattr(self.chat, "accepts_map", False):
+                ball = body.get("ball")
+                try:
+                    return 200, {"reply": self.chat.ask(text, ball=ball or None,
+                                                        hole=str(body["hole"]) if body.get("hole") else None)}
+                except Exception as err:  # noqa: BLE001 - surface any backend failure in the chat panel
+                    return 502, {"error": str(err)}
             if self.config_path and Path(self.config_path).name != "caddie.yaml":
                 text += (f"\n\n(Course: {self.ctx.course.name}. Add `--config {self.config_path}` to every caddie "
                          "command.)")
@@ -299,6 +349,7 @@ def make_handler(app: App, key: str | None = None) -> type[BaseHTTPRequestHandle
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")  # always the current page, never a stale copy
             self.end_headers()
             self.wfile.write(payload)
 
@@ -357,7 +408,14 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default="data/caddie.yaml")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--chat", choices=["claude-code", "api", "none"], default="claude-code")
+    ap.add_argument("--chat", choices=["claude-code", "api", "pipeline", "agent", "none"], default="claude-code",
+                    help="pipeline: the sequential caddie; agent: the single tool-using agent (both take --model)")
+    ap.add_argument("--model", default="ollama:qwen3:8b", help="for --chat pipeline/agent: ollama:NAME or anthropic:NAME")
+    ap.add_argument("--merged", action="store_true", help="--chat pipeline: one advisor instead of strategist + writer")
+    ap.add_argument("--no-think", action="store_true", help="turn off a local thinking model's reasoning")
+    ap.add_argument("--fixed-weather", metavar="YAML", nargs="?", const="data/eval/caddie_compare.yaml",
+                    help="use the `weather:` block of this file instead of live Open-Meteo (for demos and offline use; "
+                         "default file: the comparison scenarios)")
     ap.add_argument("--phone", action="store_true", help="listen on the local network (with a secret key) so a phone can connect")
     ap.add_argument("--cert", help="TLS certificate (PEM) for HTTPS; phone GPS needs HTTPS")
     ap.add_argument("--key", dest="keyfile", help="TLS private key (PEM) for --cert")
@@ -367,6 +425,15 @@ def main(argv: list[str] | None = None) -> None:
 
     os.chdir(REPO)  # config and data paths are relative to the repo
     ctx = load_context(args.config)
+    if args.fixed_weather:
+        import yaml
+
+        from ..compare.harness import frozen_weather
+
+        frozen_weather(ctx, yaml.safe_load(Path(args.fixed_weather).read_text())["weather"])
+        # The Claude Code chat runs the tools as separate `agent.cli` commands: give them the same weather.
+        os.environ["CADDIE_FIXED_WEATHER"] = str(Path(args.fixed_weather).resolve())
+        print(f"Weather: fixed, from {args.fixed_weather} (not live)", flush=True)
     chat = None
     if args.chat == "claude-code":
         binary = find_claude()
@@ -375,6 +442,11 @@ def main(argv: list[str] | None = None) -> None:
             print("Claude Code CLI not found (set CLAUDE_BIN); chat disabled.")
     elif args.chat == "api":
         chat = ApiChat(ctx)
+    elif args.chat in {"pipeline", "agent"}:
+        from ..llm import make_model
+
+        model = make_model(args.model, think=False if args.no_think else None)
+        chat = PipelineChat(ctx, model, split=not args.merged) if args.chat == "pipeline" else LocalAgentChat(ctx, model)
     host = "0.0.0.0" if args.phone else "127.0.0.1"
     access_key = secrets.token_urlsafe(16) if args.phone else None
     try:

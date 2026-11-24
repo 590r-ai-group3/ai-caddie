@@ -1,0 +1,97 @@
+"""Typed hand-offs between the pipeline's stages."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+Intent = Literal["shot_advice", "tee_plan", "club_check", "hole_info", "bag", "conditions", "other"]
+PositionKind = Literal["tee", "yards_out", "same", "map", "unknown"]
+
+
+class ShotQuery(BaseModel):
+    """What the intake agent reads out of the golfer's message. No arithmetic: a relative move
+    ("10 yards further back") comes back as yards_delta and code applies it."""
+
+    intent: Intent = Field(description=(
+        "shot_advice: what to hit / where to aim from a position. tee_plan: how to play a hole from the tee. "
+        "club_check: the golfer asks about one specific club. hole_info: layout/yardage facts only. "
+        "bag: their clubs and distances. conditions: weather. other: anything else (rules, chit-chat)."))
+    hole: str | None = Field(description="Hole number if the golfer names one, else null.")
+    position: PositionKind = Field(description=(
+        "tee: on the tee. yards_out: a distance to the pin is given. same: the same spot as the last "
+        "question (incl. a relative move). map: they point at the ball on the map / 'here'. unknown: not said."))
+    yards_out: float | None = Field(description="Distance to the pin the golfer stated, in yards.")
+    offset_yards: float | None = Field(description="Yards right (+) or left (-) of the hole line, if stated.")
+    yards_delta: float | None = Field(description=(
+        "Change from the last position, in yards: + farther from the pin, - closer. Only for 'same'."))
+    club: str | None = Field(description="Club the golfer names, as they wrote it, else null.")
+
+
+class Decision(BaseModel):
+    """The strategist agent's call: which club, where, and why. No new numbers allowed."""
+
+    club: str = Field(description="One club from the bag, exactly as named in the facts.")
+    target: str = Field(description="Where to aim, in words (e.g. 'just left of the pin', 'centre of the fairway').")
+    play: Literal["attack", "safe", "lay_up", "info"]
+    reasons: list[str] = Field(description="One to three short reasons, using only numbers from the facts.")
+    risk: str | None = Field(description="The main thing to avoid, or null.")
+
+
+@dataclass
+class RoundState:
+    """What the pipeline remembers between questions, in code rather than in the chat history."""
+
+    hole: str | None = None
+    yards_out: float | None = None
+    offset_yards: float | None = None
+    lat: float | None = None
+    lon: float | None = None
+
+    def describe(self) -> str:
+        if self.hole is None:
+            return "No hole or position yet."
+        if self.lat is not None:
+            pos = "a spot marked on the map"
+        elif self.yards_out is not None:
+            side = "" if not self.offset_yards else f", {abs(self.offset_yards):g} yd {'right' if self.offset_yards > 0 else 'left'}"
+            pos = f"{self.yards_out:g} yd from the pin{side}"
+        else:
+            pos = "the tee"
+        return f"Current hole: {self.hole}. Last position: {pos}."
+
+
+@dataclass
+class Resolved:
+    """A ShotQuery after code has filled it in from the round state and checked it."""
+
+    intent: Intent
+    hole: str | None
+    tool_args: dict[str, Any]  # yards_out / offset_yards / lat / lon for shot and aim
+    club: str | None = None
+    clarify: str | None = None  # set when the pipeline must ask instead of answer
+
+
+@dataclass
+class Stage:
+    name: str
+    kind: Literal["llm", "code"]
+    seconds: float
+    input_tokens: int = 0
+    output_tokens: int = 0
+    detail: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class PipelineReply:
+    text: str
+    query: ShotQuery | None = None
+    resolved: Resolved | None = None
+    decision: Decision | None = None
+    facts: str = ""
+    tool_outputs: list[tuple[str, dict[str, Any], str, bool]] = field(default_factory=list)  # (tool, args, json, err)
+    stages: list[Stage] = field(default_factory=list)
+    ungrounded_first_try: list[float] = field(default_factory=list)
+    fallback_used: bool = False
+    error: str | None = None

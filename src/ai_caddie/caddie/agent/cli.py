@@ -11,6 +11,7 @@ Exit status 2 means the tool rejected the input; the JSON says why.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -80,7 +81,12 @@ def main(argv: list[str] | None = None) -> None:
         "bag": {},
         "conditions": {"refresh": a.refresh},
     }[a.tool]
-    out, is_error = run_tool(load_context(a.config), a.tool, args)
+    ctx = load_context(a.config)
+    if os.environ.get("CADDIE_FIXED_WEATHER"):  # set by the UI's --fixed-weather, so chat and map agree
+        from ..compare.harness import frozen_weather
+
+        frozen_weather(ctx, yaml.safe_load(Path(os.environ["CADDIE_FIXED_WEATHER"]).read_text())["weather"])
+    out, is_error = run_tool(ctx, a.tool, args)
     if a.tool == "aim" and not is_error:  # map outlines are for the UI, not the conversation
         import json
 

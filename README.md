@@ -20,7 +20,7 @@ uv sync
 uv run python -m ai_caddie.caddie.ui                  # map + chat at http://127.0.0.1:8765
 uv run python -m ai_caddie.caddie.ui --phone          # also open it from a phone on the same Wi-Fi
 uv run python -m ai_caddie.caddie.agent.cli shot --hole 4 --yards-out 160 --offset -8   # one tool, JSON out
-uv run --with pytest pytest -q                        # 104 tests
+uv run --with pytest pytest -q                        # 128 tests
 ```
 
 In Claude Code, opened at the repo root, `/caddie what's the play on 3?` runs the caddie on a Claude subscription (no API key). Courses are set up in `data/caddie.yaml` (Cedar Hills GC, Utah, the default) and `data/caddie-augusta.yaml`. The first run downloads each course's map and elevation into `data/processed/` (gitignored), which takes under a minute.
@@ -45,6 +45,81 @@ In Claude Code, opened at the repo root, `/caddie what's the play on 3?` runs th
 - **Agents.** One caddie model with five tools (`hole_overview`, `shot`, `aim`, `bag`, `conditions`, in `caddie/agent/tools.py`) rather than course, conditions and player sub-agents. The tools already return typed, code-computed reports, so separate sub-agents haven't been needed yet. The rules agent would slot in as another tool.
 - **Interfaces.** A local web UI (stdlib server + Leaflet) and the `/caddie` Claude Code command instead of Typer + FastAPI. The UI and phone layout were listed as out of scope for v1 but were built to make testing on real holes practical.
 - **Player data.** `data/players/me.yaml` uses average 15-handicap amateur numbers (sources in the file) until real shot data exists.
+
+### Experiment: sequential multi-agent caddie (`caddie-sequential` branch)
+
+Question: does splitting the caddie into several narrow agents beat one agent with all the tools, especially on a small **local** model? Both designs use the same five tools, prompts' rules and player data; only the shape differs.
+
+```
+single      user ─▶ [agent: 5 tools, whole chat history] ─▶ reply
+pipeline-2  user ─▶ [intake agent] ─▶ code: resolve + tools + fact sheet ─▶ [advisor agent] ─▶ code: number check ─▶ reply
+pipeline-3  user ─▶ [intake agent] ─▶ code: resolve + tools + fact sheet ─▶ [strategist] ─▶ [writer] ─▶ code: number check ─▶ reply
+```
+
+- **Intake agent** fills a small form (hole, position, yards out, offset, club, relative move). It never adds or subtracts: "10 yards further back" comes back as `yards_delta: 10` and code applies it.
+- **Code** keeps the round state (hole, ball position) instead of the chat history, picks the tools per intent (no model choosing tools), and boils their JSON down to a ~15-line fact sheet with every number pre-rounded and every difference pre-computed.
+- **Strategist** returns a typed `Decision` (club from the bag, target, play, reasons); **writer** turns it into two or three sentences. `pipeline-2` merges those two into one advisor call.
+- **Number check** (spec §2.6 guardrail): any number in the reply that isn't in the facts triggers one rewrite, then a code-built reply.
+
+```bash
+uv run python -m ai_caddie.caddie.pipeline --no-think                   # chat with it (Ollama qwen3:8b)
+uv run python -m ai_caddie.caddie.ui --chat pipeline --no-think         # in the web UI (or --chat agent)
+uv run python -m ai_caddie.caddie.compare --no-think                    # head-to-head on data/eval/caddie_compare.yaml
+uv run python -m ai_caddie.caddie.compare --scenarios data/eval/caddie_round.yaml --no-think --num-ctx 4096
+```
+
+Any model works: `--model ollama:qwen2.5:14b`, `--model anthropic:claude-opus-5-5` (`caddie/llm.py`).
+
+**Results** (qwen3:8b on Ollama, thinking off, frozen weather, Cedar Hills; full replies in `evals/reports/final*/`). "Code's club" is what the `aim` tool computes at the stated position, so it measures whether the caddie relays the code's answer.
+
+| 14 scenarios, 16 questions | single | pipeline-2 | pipeline-3 |
+|---|---|---|---|
+| Right hole + position used | 83% | 92% | 92% |
+| Club = code's club | 50% | **100%** | 92% |
+| All numbers grounded | 94% | 100% | 100% |
+| Asks when the hole is missing | no (made up hole 18) | yes | yes |
+| Seconds per question | 10.7 | **5.8** | 10.6 |
+| Prompt tokens per question | 3,331 | 1,341 | 1,948 |
+
+| One 12-question conversation (front six), num_ctx 4096 | single | pipeline-2 | pipeline-3 |
+|---|---|---|---|
+| Right hole + position used | 92% | 100% | 100% |
+| Club = code's club | 75% | 100% | 100% |
+| Seconds per question | 25.9 | **11.5** | 15.9 |
+| Prompt tokens per question (largest prompt) | 7,086 (4,090: at the limit, Ollama silently drops the start) | 1,437 (888) | 2,216 (888) |
+
+**Same scenarios on Claude** (Opus 5.5 through Claude Code on a Pro subscription, `--model claude-code`; the single agent is the real `/caddie` command; `evals/reports/claude*/`):
+
+| 16 questions | single | pipeline-2 | pipeline-3 |
+|---|---|---|---|
+| Right hole + position used | 92% | 100% | 100% |
+| Club = code's club | 92% | 100% | 100% |
+| All numbers grounded | 75%* | 100% | 100% |
+| Seconds per question | 16.7 | **8.7** | 16.4 |
+| Prompt tokens per question | 92,222 | 4,503 | 7,022 |
+
+| 12-question round | single | pipeline-2 | pipeline-3 |
+|---|---|---|---|
+| Club = code's club (within one) | 75% (100%) | 100% | 100% |
+| Seconds per question | 20.0 | **10.8** | 20.1 |
+| Prompt tokens per question (largest prompt) | 174,348 (120,270) | 4,770 (3,152) | 7,568 (3,156) |
+
+\* Two of the four flagged replies are scorer false positives ("Rule 17", "2 pm"); the others are small numbers Claude worked out itself.
+
+- **A strong model closes most of the single agent's gap** (club match 50% on qwen3:8b → 92% on Claude). Its remaining misses are judgement calls with reasons, e.g. "lay up with a 5-iron" where the code says driver, or the next club up when the code's club is a yard short.
+- **The pipeline still wins on speed and cost**: half the time per question and about 1/20 of the prompt tokens (1/36 over a round, where the single agent's context grows to 120k tokens). Most of the single agent's tokens are Claude Code's own system prompt and tool definitions plus the history; they're cached, but they still count toward subscription limits.
+- **Claude found a pipeline bug the small model never hit**: after "10 yards further back" it assumed the fact sheet was from the old spot and went up a club. The agents' prompts now say the facts are already for the current position (local results rechecked with the change: unchanged).
+- Claude's wording is clearly better (it explains the miss and the wind in one natural sentence); qwen3:8b's is terser and sometimes garbled ("Wind helps -6 yd").
+
+What this shows:
+
+- **On a small local model, the pipeline wins clearly.** The single agent's misses are planning misses: it calls `hole_overview` instead of `aim` for tee shots and then names clubs not in the bag ("3-wood or hybrid"), guesses a hole it wasn't told, or computes its own differences ("about 68 yards short"). Fixing tool choice in code removes that whole class of error.
+- **Context:** the single agent's prompt grows every question (1.9k → 11.2k tokens over 12 questions at num_ctx 16384) and hits a 4k window by the 6th question; the pipeline's prompts stay under 900 tokens no matter how long the round. Truncation didn't wreck the single agent here (recent turns carry the needed context), but it made it slower, probably because the dropped start breaks Ollama's prompt cache.
+- **Two agents beat three.** Splitting strategist and writer costs ~50% more time and tokens and was never more accurate; the extra hop is one more place for an 8B model to drift (it was pipeline-3's strategist that overrode the code's 6-iron with the asked-about 7-iron). Keep `pipeline-2`.
+- **Thinking mode hurts here.** qwen3:8b with thinking on took 80–170 s per question and sometimes spent its whole 4k output budget reasoning and returned nothing, in every design (`evals/reports/first-pass/qwen3-8b-thinking.md`).
+- **qwen2.5:14b** narrowed the gap on club choice (single 75%, pipeline-2 92%) but the single agent was 2× slower and invented numbers in 4 of 16 replies, against 0 for both pipelines (`first-pass/qwen2.5-14b.md`).
+- Failures the runs found and fixed along the way (each has a test): slang "145 left" read as 145 yd left of the line, "go for it or lay up?" read as a new tee shot, a model doing "10 further back" itself and dropping the offset, the fact sheet naming two clubs, club names like "8 iron" not matching the bag's "8i" (fixed in the shared tools, so the single agent benefits too). Still open: "a little right" with no number becomes an invented offset in all three designs.
+- Not measured yet: Claude as the model (no API key on the test machine), repeated runs for variance, more courses.
 
 **Next up:** rules RAG (Part 1), on-course access (hosting or a tunnel, which also enables phone GPS), a shot log to replace the average club numbers, and the caddie eval scenarios.
 

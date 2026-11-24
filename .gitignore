@@ -16,3 +16,6 @@ logs/
 
 # OS
 .DS_Store
+
+# Comparison runs: full transcripts (the .md summaries are kept)
+evals/reports/**/*.json

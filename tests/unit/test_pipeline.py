@@ -1,0 +1,325 @@
+# ruff: noqa: F811  (tests take the imported `ctx` fixture as an argument)
+"""Sequential caddie, single-agent loop, grounding and the comparison scorer, all offline with scripted models."""
+import json
+
+import httpx
+import pytest
+
+from ai_caddie.caddie.agent.loop import ToolAgent
+from ai_caddie.caddie.compare.harness import Turn, position_ok, score_turn
+from ai_caddie.caddie.grounding import (
+    allowed_numbers,
+    club_mentions,
+    numbers_in,
+    ungrounded,
+)
+from ai_caddie.caddie.llm import ChatResult, OllamaModel, ToolCall
+from ai_caddie.caddie.pipeline import CaddiePipeline, RoundState, ShotQuery
+from ai_caddie.caddie.pipeline.facts import resolve, sanity
+from ai_caddie.caddie.pipeline.runner import strict_schema
+
+from .test_agent import ctx  # noqa: F401 - the `ctx` fixture: synthetic two-hole course, 3-club bag
+
+
+class Scripted:
+    """A ChatModel that answers by stage (recognised from the system prompt) from queues of replies."""
+
+    name = "fake:scripted"
+
+    def __init__(self, **replies):
+        self.replies = {k: list(v) for k, v in replies.items()}
+        self.seen = []
+
+    def _stage(self, system, tools):
+        if tools:
+            return "agent"
+        for key, marker in [("intake", "fill in a form"), ("strategist", "deciding the play"),
+                            ("writer", "Say the decision"), ("advisor", "Answer the question in two"),
+                            ("answer", "Answer the question in one")]:
+            if marker in system:
+                return key
+        raise AssertionError(system[:80])
+
+    def chat(self, system, messages, tools=None, schema=None):
+        stage = self._stage(system, tools)
+        self.seen.append((stage, system, messages, schema))
+        r = self.replies[stage].pop(0)
+        if isinstance(r, ChatResult):
+            return r
+        text = json.dumps(r) if isinstance(r, dict) else r
+        return ChatResult(text, [], {"role": "assistant", "content": text}, 100, 10, 0.01)
+
+    def tool_results(self, results):
+        return [{"role": "tool", "content": out} for _, out, _ in results]
+
+
+def q(**kw):
+    base = dict(intent="shot_advice", hole=None, position="unknown", yards_out=None, offset_yards=None,
+                yards_delta=None, club=None)
+    return {**base, **kw}
+
+
+# ---- resolve (code) -------------------------------------------------------------
+
+def test_resolve_relative_move_is_code_arithmetic(ctx):
+    state = RoundState(hole="1", yards_out=150, offset_yards=-8)
+    r = resolve(ShotQuery(**q(position="same", yards_delta=10)), state, ctx)
+    assert r.hole == "1" and r.tool_args["yards_out"] == 160 and r.tool_args["offset_yards"] == -8
+    # the model did the sum itself and dropped the offset: code still applies the move to the remembered spot
+    r = resolve(ShotQuery(**q(position="yards_out", yards_out=160, yards_delta=10)), state, ctx)
+    assert r.tool_args["yards_out"] == 160 and r.tool_args["offset_yards"] == -8
+
+
+def test_resolve_asks_when_it_must(ctx):
+    assert resolve(ShotQuery(**q(position="yards_out", yards_out=140)), RoundState(), ctx).clarify == "Which hole are you on?"
+    assert "hole 9" in resolve(ShotQuery(**q(hole="9", position="tee")), RoundState(), ctx).clarify
+    assert "3w" in resolve(ShotQuery(**q(hole="1", position="tee", club="3w")), RoundState(), ctx).clarify
+    assert resolve(ShotQuery(**q(hole="2")), RoundState(hole="1", yards_out=90), ctx).tool_args["yards_out"] is None
+    # same hole, mid-hole, nothing said about where: still on that spot
+    assert resolve(ShotQuery(**q(hole="1")), RoundState(hole="1", yards_out=90), ctx).tool_args["yards_out"] == 90
+
+
+def test_resolve_map_tee_and_bag(ctx):
+    ball = {"lat": 40.417, "lon": -111.752}
+    r = resolve(ShotQuery(**q(hole="1", position="map")), RoundState(), ctx, ball)
+    assert r.tool_args["lat"] == 40.417 and r.tool_args["yards_out"] is None
+    assert resolve(ShotQuery(**q(hole="1", intent="tee_plan", position="unknown")), RoundState(), ctx).tool_args == \
+        dict.fromkeys(["yards_out", "offset_yards", "lat", "lon"])
+    # "how far does my 7 iron go" read as a club check with nothing in play -> a bag question
+    assert resolve(ShotQuery(**q(intent="club_check", club="7 iron")), RoundState(), ctx).intent == "bag"
+    assert resolve(ShotQuery(**q(hole="1", position="tee", club="seven iron")), RoundState(), ctx).club == "7i"
+
+
+# ---- the pipeline end to end (fake models, real tools) ------------------------------------
+
+def test_pipeline_three_agents(ctx):
+    m = Scripted(
+        intake=[q(hole="1", position="yards_out", yards_out=150, offset_yards=-10)],
+        strategist=[{"club": "seven iron", "target": "centre of the green", "play": "attack",
+                     "reasons": ["plays about 150"], "risk": "bunker right"}],
+        writer=["7-iron, centre of the green. It plays 150."],
+    )
+    p = CaddiePipeline(ctx, m, split=True)
+    r = p.ask("150 out on 1, 10 left")
+    assert r.error is None and r.text == "7-iron, centre of the green. It plays 150."
+    assert [t for t, *_ in r.tool_outputs] == ["shot", "aim"]
+    assert r.decision.club == "7i"  # corrected to the bag's name
+    assert "Hole 1, par 4. Ball: 151 yd to the pin, 10 yd left" in r.facts and "Best target" in r.facts
+    assert [s.name for s in r.stages] == ["intake", "resolve", "tools", "fact sheet", "strategist", "writer"]
+    stages = {s: (sys, msgs, schema) for s, sys, msgs, schema in m.seen}
+    assert "fill in a form" in stages["intake"][0] and "- yards_delta" in stages["intake"][0]  # fields in the prompt
+    assert stages["intake"][1] == [{"role": "user", "content": "150 out on 1, 10 left"}]
+    assert stages["intake"][2]["additionalProperties"] is False  # structured output schema sent
+    assert stages["strategist"][1] == [{"role": "user", "content": "150 out on 1, 10 left"}]  # no chat history
+    assert "Facts:" in stages["writer"][0] and '"club": "7i"' in stages["writer"][0]
+    assert p.state.hole == "1" and p.state.yards_out == 150 and p.state.offset_yards == -10
+
+
+def test_pipeline_rewrites_then_falls_back_on_invented_numbers(ctx):
+    m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150)] * 2,
+                 advisor=["7-iron, it plays 163.", "7-iron, plays 150.", "7-iron, plays 171.", "Still 171."])
+    p = CaddiePipeline(ctx, m, split=False)
+    r = p.ask("150 out on 1")
+    assert r.ungrounded_first_try == [163.0] and r.text == "7-iron, plays 150." and not r.fallback_used
+    rewrite = m.seen[-1]
+    assert "163" in rewrite[2][-1]["content"] and rewrite[2][0]["content"] == "150 out on 1"
+    r = p.ask("150 out on 1")
+    assert r.fallback_used and r.text.startswith("Best target")
+    assert ungrounded(r.text, allowed_numbers([r.facts]), ["Driver", "7i", "PW"]) == []
+
+
+def test_pipeline_clarifies_without_running_tools(ctx):
+    m = Scripted(intake=[q(position="yards_out", yards_out=140), q(intent="other")])
+    p = CaddiePipeline(ctx, m)
+    r = p.ask("140 out, what do I hit?")
+    assert r.text == "Which hole are you on?" and r.tool_outputs == []
+    assert "Rules questions" in p.ask("what's the drop rule?").text
+
+
+def test_pipeline_bad_json_retries_once_then_reports(ctx):
+    m = Scripted(intake=["not json", "still not"])
+    r = CaddiePipeline(ctx, m).ask("hi")
+    assert r.error and "didn't catch that" in r.text and [s.name for s in r.stages] == ["intake", "intake (retry)"]
+
+
+def test_pipeline_ui_hole_starts_that_hole(ctx):
+    m = Scripted(intake=[q(intent="tee_plan", position="tee")],
+                 strategist=[{"club": "Driver", "target": "fairway", "play": "safe", "reasons": [], "risk": None}],
+                 writer=["Driver, fairway."])
+    p = CaddiePipeline(ctx, m)
+    p.state = RoundState(hole="2", yards_out=100)
+    r = p.ask("what's the play?", hole="1")
+    assert r.resolved.hole == "1" and r.text == "Driver, fairway."
+
+
+def test_strict_schema_requires_everything():
+    s = strict_schema(ShotQuery)
+    assert s["additionalProperties"] is False and set(s["required"]) == set(s["properties"])
+    assert "title" not in s and all("default" not in v for v in s["properties"].values())
+
+
+# ---- single agent on a generic model ------------------------------------------------------
+
+def test_tool_agent_loop(ctx):
+    call = ToolCall("c1", "shot", {"hole": "1", "yards_out": 150})
+    m = Scripted(agent=[ChatResult("", [call], {"role": "assistant", "content": ""}, 900, 20, 0.1, "tool_use"),
+                        ChatResult("7-iron.", [], {"role": "assistant", "content": "7-iron."}, 1500, 5, 0.1)])
+    a = ToolAgent(m, ctx)
+    r = a.ask("150 out on 1")
+    assert r.text == "7-iron." and [t.name for t in r.tools] == ["shot"] and not r.tools[0].is_error
+    assert [c.input_tokens for c in r.calls] == [900, 1500]
+    assert a.messages[2]["role"] == "tool" and json.loads(a.messages[2]["content"])["club"]["club"] == "7i"
+
+
+def test_tool_agent_gives_up(ctx):
+    loop = [ChatResult("", [ToolCall(str(i), "bag", {})], {"role": "assistant", "content": ""}, 1, 1, 0, "tool_use")
+            for i in range(10)]
+    r = ToolAgent(Scripted(agent=loop), ctx, max_rounds=3).ask("hi")
+    assert r.error and "gave up" in r.error and len(r.tools) == 3
+
+
+# ---- Ollama wire format -------------------------------------------------------------------
+
+def test_ollama_request_and_response():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"message": {"role": "assistant", "content": "", "tool_calls": [
+            {"function": {"name": "bag", "arguments": {}}}]}, "prompt_eval_count": 321, "eval_count": 9,
+            "done_reason": "stop"})
+
+    m = OllamaModel("qwen3:8b", num_ctx=8192, think=False)
+    m._client = httpx.Client(base_url="http://x", transport=httpx.MockTransport(handler))
+    tools = [{"name": "bag", "description": "d", "input_schema": {"type": "object", "properties": {}}}]
+    r = m.chat("sys", [{"role": "user", "content": "hi"}], tools=tools, schema=None)
+    b = seen["body"]
+    assert b["messages"][0] == {"role": "system", "content": "sys"} and b["options"]["num_ctx"] == 8192
+    assert b["think"] is False and b["tools"][0]["function"]["parameters"] == {"type": "object", "properties": {}}
+    assert r.stop == "tool_use" and r.tool_calls[0].name == "bag" and r.input_tokens == 321
+    assert m.tool_results([(r.tool_calls[0], "{}", False)]) == [{"role": "tool", "tool_name": "bag", "content": "{}"}]
+
+
+# ---- grounding and club spotting -----------------------------------------------------------
+
+CLUBS = ["Driver", "4i", "7i", "8i", "PW", "GW", "SW"]
+
+
+def test_club_mentions_and_number_stripping():
+    text = "Hit the eight iron, or a smooth 7-iron if you want. Avoid the PW. Hole 4, par 5, 3rd shot."
+    assert club_mentions(text, CLUBS) == ["8i", "7i", "PW"]
+    assert club_mentions("gap wedge into the wind", CLUBS) == ["GW"]
+    assert numbers_in(text, CLUBS) == []
+    assert numbers_in("It plays 144 (actual 150), 31% green, aim 3 yd left", CLUBS) == [144, 150, 31, 3]
+
+
+def test_ungrounded_tolerance_and_percentages():
+    allowed = allowed_numbers([{"plays_like_yards": 144.4, "outcomes": {"green": 0.307}}, "Ball: 150 yd"])
+    assert ungrounded("plays 144, 31% green, from 150", allowed) == []
+    assert ungrounded("plays 145", allowed) == []  # rounding
+    assert ungrounded("plays 147 and 6 shorter", allowed) == [147, 6]
+
+
+def test_player_club_accepts_spoken_names(ctx):
+    assert ctx.player.club("7 iron").name == "7i" and ctx.player.club("pitching wedge").name == "PW"
+    with pytest.raises(LookupError):
+        ctx.player.club("3 wood")
+
+
+# ---- comparison scoring ---------------------------------------------------------------------
+
+def test_position_and_turn_scoring(ctx):
+    calls = [{"name": "aim", "args": {"hole": "1", "yards_out": 151, "offset_yards": -9}, "error": False}]
+    assert position_ok({"hole": "1", "yards_out": 150, "offset_yards": -8}, calls)
+    assert not position_ok({"hole": "1", "yards_out": 150}, calls)  # offset -9 vs on the line
+    assert position_ok({"hole": "1", "tee": True}, [{"name": "hole_overview", "args": {"hole": 1}, "error": False}])
+
+    out, _ = __import__("ai_caddie.caddie.agent.tools", fromlist=["run_tool"]).run_tool(
+        ctx, "aim", {"hole": "1", "yards_out": 150, "offset_yards": None, "lat": None, "lon": None})
+    ref = json.loads(out)["club"]["club"]
+    turn = Turn(f"{ref}, plays 150. Also 999.", calls, [out], "", 2, 1.0, [100, 200], 30, None)
+    s = score_turn(ctx, {"hole": "1", "yards_out": 150, "club": "aim"}, turn, ["150 out on 1"], [])
+    assert s["club_exact"] and s["club_within_one"] and s["ungrounded"] == [999] and s["grounded"] is False
+    s = score_turn(ctx, {"asks": True}, Turn("Which hole?", [], [], "", 1, 1, [1], 1, None), ["x"], [])
+    assert s["asks_ok"] and s["position"] is None
+
+
+# ---- web UI hookup --------------------------------------------------------------------------
+
+def test_ui_pipeline_chat_gets_map_data(ctx):
+    from ai_caddie.caddie.ui.server import App, PipelineChat
+
+    m = Scripted(intake=[q(position="map")], advisor=["7-iron, middle of the green."])
+    chat = PipelineChat(ctx, m, split=False)
+    app = App(ctx, chat)
+    status, r = app.handle("POST", "/api/chat", {"message": "what from here? (I'm on hole 1.)", "hole": "1",
+                                                 "ball": {"lat": 40.4165, "lon": -111.752}})
+    assert status == 200 and r["reply"] == "7-iron, middle of the green."
+    intake_msg = m.seen[0][2][-1]["content"]
+    assert "GPS" not in intake_msg  # the ball arrives as data, not pasted into the prompt
+    assert chat.pipeline.state.hole == "1" and chat.pipeline.state.lat == 40.4165
+    assert app.handle("POST", "/api/chat", {"reset": True}) == (200, {"reply": None})
+    assert chat.pipeline.state.hole is None
+
+
+def test_pipeline_empty_reply_falls_back_to_facts(ctx):
+    m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150)], advisor=[""])
+    r = CaddiePipeline(ctx, m, split=False).ask("150 out on 1")
+    assert r.fallback_used and r.text.startswith("Best target")
+
+
+def test_sanity_catches_intake_misreads():
+    mid = RoundState(hole="6", yards_out=180)
+    s = sanity(ShotQuery(**q(hole="6", position="yards_out", yards_out=180, offset_yards=-180)), "180 left.", mid)
+    assert s.offset_yards is None and s.yards_out == 180
+    s = sanity(ShotQuery(**q(hole="6", intent="tee_plan", position="tee")), "Go for the green or lay up?", mid)
+    assert s.position == "same" and s.intent == "shot_advice"
+    s = sanity(ShotQuery(**q(hole="6", intent="tee_plan", position="tee")), "Back on the tee, re-tee", mid)
+    assert s.position == "tee"
+    assert sanity(ShotQuery(**q(hole="7", position="tee")), "what about 7?", mid).position == "tee"  # new hole
+
+
+# ---- Claude Code (subscription) backends, with the CLI stubbed out ---------------------------
+
+def test_parse_claude_code_tool_commands():
+    from ai_caddie.caddie.agent.claude_code import parse_tool_calls
+
+    cmd = ("uv run python -m ai_caddie.caddie.agent.cli aim --hole 4 --yards-out 150 --offset -8 & "
+           "uv run python -m ai_caddie.caddie.agent.cli shot --hole 4 --yards-out 150 --offset -8 --club 8i; wait")
+    assert parse_tool_calls(cmd) == [
+        ("aim", {"hole": "4", "yards_out": 150.0, "offset_yards": -8.0}),
+        ("shot", {"hole": "4", "yards_out": 150.0, "offset_yards": -8.0, "club": "8i"}),
+    ]
+    assert parse_tool_calls("uv run python -m ai_caddie.caddie.agent.cli conditions --refresh") == [
+        ("conditions", {"refresh": True})]
+
+
+def test_claude_code_model_command_and_parsing(monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    from ai_caddie.caddie import llm
+
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen["cmd"], seen["kw"] = cmd, kw
+        out = {"is_error": False, "result": '{"a": 1}', "structured_output": {"a": 1},
+               "usage": {"input_tokens": 2, "cache_read_input_tokens": 100, "cache_creation_input_tokens": 50,
+                         "output_tokens": 7}}
+        return SimpleNamespace(stdout=json.dumps(out), stderr="", returncode=0)
+
+    monkeypatch.setattr(llm, "claude_binary", lambda: "/bin/claude")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    m = llm.make_model("claude-code:sonnet")
+    r = m.chat("SYS", [{"role": "user", "content": "hi"}], schema={"type": "object"})
+    cmd = seen["cmd"]
+    assert cmd[:3] == ["/bin/claude", "-p", "hi"] and cmd[cmd.index("--system-prompt") + 1] == "SYS"
+    assert cmd[cmd.index("--tools") + 1] == "" and cmd[cmd.index("--model") + 1] == "sonnet"
+    assert json.loads(cmd[cmd.index("--json-schema") + 1]) == {"type": "object"}
+    assert "ANTHROPIC_API_KEY" not in seen["kw"]["env"]  # the subscription, never an API key
+    assert r.text == '{"a": 1}' and r.input_tokens == 152 and r.output_tokens == 7
+    m.chat("SYS", [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"},
+                   {"role": "user", "content": "fix it"}])
+    assert "Earlier in this exchange" in seen["cmd"][2] and seen["cmd"][2].endswith("Now: fix it")

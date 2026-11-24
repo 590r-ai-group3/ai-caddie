@@ -365,24 +365,30 @@ const DrawBar = L.Control.extend({
   onAdd() {
     const div = L.DomUtil.create("div", "drawbar");
     L.DomEvent.disableClickPropagation(div);
+    // Every button re-renders the bar, which detaches the clicked button before the click reaches the
+    // map. Leaflet 1.9 then can't see that the click came from this control and counts it as a map
+    // click (a stray corner where the button was). Stop clicks here outright.
+    L.DomEvent.on(div, "click", L.DomEvent.stopPropagation);
     this.div = div; this.render();
     return div;
   },
   render() {
+    // Button actions redraw this bar, so run them after the click has finished (see fromControl).
+    const act = (fn) => (ev) => { ev.preventDefault(); ev.stopPropagation(); setTimeout(fn, 0); };
     if (!draw.kind && narrow.matches && !draw.open) {  // phones: one small button until needed
       this.div.innerHTML = `<button id="dopen">Trace…</button>`;
-      this.div.querySelector("#dopen").onclick = () => { draw.open = true; this.render(); };
+      this.div.querySelector("#dopen").onclick = act(() => { draw.open = true; this.render(); });
     } else if (!draw.kind) {
       this.div.innerHTML = `<span class="muted">Trace:</span>` + Object.entries(KINDS).map(([k, v]) => `<button data-k="${k}">${v}</button>`).join("")
         + (narrow.matches ? `<button id="dclose" aria-label="Close">✕</button>` : "");
-      this.div.querySelectorAll("button[data-k]").forEach((b) => (b.onclick = () => startDraw(b.dataset.k)));
-      this.div.querySelector("#dclose")?.addEventListener("click", () => { draw.open = false; this.render(); });
+      this.div.querySelectorAll("button[data-k]").forEach((b) => (b.onclick = act(() => startDraw(b.dataset.k))));
+      this.div.querySelector("#dclose")?.addEventListener("click", act(() => { draw.open = false; this.render(); }));
     } else {
       this.div.innerHTML = `<span>${TAP} the corners of the <b>${KINDS[draw.kind].toLowerCase()}</b> area (${draw.pts.length})</span>
         <button class="on" id="dfin" ${draw.pts.length < 3 ? "disabled" : ""}>Finish</button><button id="dundo">Undo</button><button id="dcancel">Cancel</button>`;
-      this.div.querySelector("#dfin").onclick = finishDraw;
-      this.div.querySelector("#dundo").onclick = () => { draw.pts.pop(); preview(); };
-      this.div.querySelector("#dcancel").onclick = stopDraw;
+      this.div.querySelector("#dfin").onclick = act(finishDraw);
+      this.div.querySelector("#dundo").onclick = act(() => { draw.pts.pop(); preview(); });
+      this.div.querySelector("#dcancel").onclick = act(stopDraw);
     }
   },
 });
@@ -421,7 +427,16 @@ async function reloadCourse() {
   if (state.hole) state.ball ? shot(state.ball) : loadOverview(state.hole);
 }
 
+// True when a map "click" really came from a control on top of the map (the trace bar, zoom, layers).
+// The trace bar redraws itself on every button press, so the pressed button may already be detached
+// from the page by the time the click gets here: treat a detached target as a control click too.
+function fromControl(e) {
+  const t = e.originalEvent && e.originalEvent.target;
+  return !!t && (!t.isConnected || !!t.closest(".leaflet-control, .drawbar"));
+}
+
 map.on("click", (e) => {
+  if (fromControl(e)) return;
   if (draw.kind) { draw.pts.push(e.latlng); preview(); return; }
   if (!state.hole) return;
   state.ball = { lat: e.latlng.lat, lon: e.latlng.lng };
