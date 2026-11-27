@@ -323,3 +323,108 @@ def test_claude_code_model_command_and_parsing(monkeypatch):
     m.chat("SYS", [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"},
                    {"role": "user", "content": "fix it"}])
     assert "Earlier in this exchange" in seen["cmd"][2] and seen["cmd"][2].endswith("Now: fix it")
+
+
+# ---- human checkpoint: approve the plan before the writer --------------------------
+
+PLAN = {"club": "7i", "target": "centre of the green", "play": "attack", "reasons": ["plays about 150"],
+        "risk": "bunker right"}
+
+
+def test_plan_waits_for_approval_then_writes(ctx):
+    m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150)], strategist=[PLAN],
+                 writer=["7-iron, centre of the green."])
+    p = CaddiePipeline(ctx, m, split=False, approve_plan=True)  # approval brings the strategist in, even merged
+    r = p.ask("150 out on 1")
+    assert r.awaiting_approval and p.pending is not None
+    assert r.text.startswith("Plan: **7i**, centre of the green (attack).") and "Avoid: bunker right." in r.text
+    assert [s for s, *_ in m.seen] == ["intake", "strategist"]  # the writer hasn't run
+    r = p.ask("yes (I'm on hole 1.)")  # a typed answer, with the hint the UI appends
+    assert not r.awaiting_approval and p.pending is None and r.text == "7-iron, centre of the green."
+    assert [s.name for s in r.stages][-2:] == ["approval", "writer"] and r.stages[-2].kind == "human"
+    assert p.resume("approve").text.startswith("There's no plan waiting")
+
+
+def test_plan_club_change_and_safer(ctx):
+    m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150)],
+                 strategist=[PLAN, {**PLAN, "club": "PW", "play": "lay_up", "target": "short of the bunker"}],
+                 writer=["PW short of the bunker, leaves a pitch."])
+    p = CaddiePipeline(ctx, m, approve_plan=True)
+    p.ask("150 out on 1")
+    r = p.ask("play it safer")
+    assert r.awaiting_approval and "Plan: **PW**, short of the bunker (lay up)." in r.text
+    assert "wants a safer play" in m.seen[-1][2][-1]["content"]
+    r = p.resume("club", "driver")  # the golfer overrules the strategist
+    assert r.decision.club == "Driver" and r.decision.reasons == []
+    writer_system = m.seen[-1][1]
+    assert "chose the Driver themselves" in writer_system and '"club": "Driver"' in writer_system
+    assert r.stages[-2].detail == {"action": "club", "club": "driver"}
+
+
+def test_plan_lapses_on_a_new_question_and_cancel(ctx):
+    m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150), q(intent="bag")],
+                 strategist=[PLAN], answer=["Driver is your longest club."])
+    p = CaddiePipeline(ctx, m, approve_plan=True)
+    p.ask("150 out on 1")
+    r = p.ask("how far do I hit each club?")
+    assert p.pending is None and r.text == "Driver is your longest club."
+    p.pending = None
+    assert p._plan_answer("no thanks") is None and p._plan_answer("nope") == ("cancel", None)
+    assert p._plan_answer("7 iron") == ("club", "7i") and p._plan_answer("lay up") == ("safer", None)
+
+
+def test_strategist_reasons_with_invented_numbers_are_dropped(ctx):
+    m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150)],
+                 strategist=[{**PLAN, "reasons": ["plays about 150", "the green slopes 63 percent"],
+                              "risk": "water at 213"}])
+    r = CaddiePipeline(ctx, m, approve_plan=True).ask("150 out on 1")
+    assert r.decision.reasons == ["plays about 150"] and r.decision.risk is None
+    assert r.stages[-1].detail["reasons_dropped"] == 1 and "Avoid" not in r.text
+
+
+# ---- competition mode (Rule 4.3) ----------------------------------------------------
+
+def test_competition_gives_distances_only(ctx):
+    m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150), q(hole="1", intent="hole_info"),
+                         q(intent="bag")], answer=["Driver is your longest club."])
+    p = CaddiePipeline(ctx, m, competition=True)
+    r = p.ask("150 out on 1, what do I hit?")
+    assert r.competition and r.text.startswith("Competition mode is on")
+    assert "150 yd to the pin" in r.text and "plays like" not in r.text and "Club for" not in r.text
+    assert [s for s, *_ in m.seen] == ["intake"]  # no agent saw the shot
+    assert [t for t, *_ in r.tool_outputs] == ["shot"]
+    out = json.loads(r.tool_outputs[0][2])
+    assert out["competition"] and not {"plays_like", "club", "crosswind_mph", "notes"} & set(out)
+    r = p.ask("tell me about hole 1")
+    assert "ft above" not in r.text and "ft below" not in r.text and "yd to the pin" in r.text
+    assert "elevation_tee_to_green_ft" not in r.tool_outputs[0][2]
+    p.ask("how far do I hit my clubs?")
+    assert "competition round" in m.seen[-1][1]  # the info agent is told not to advise
+
+
+def test_ui_modes_plan_card_and_competition_gates(ctx):
+    from ai_caddie.caddie.ui.server import App, LocalAgentChat, PipelineChat
+
+    m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150)], strategist=[PLAN],
+                 writer=["7-iron, centre of the green."])
+    app = App(ctx, PipelineChat(ctx, m))
+    assert app.modes() == {"competition": False, "approve_plan": False}
+    assert app.handle("POST", "/api/modes", {"approve_plan": True}) == (200, {"competition": False, "approve_plan": True})
+    status, r = app.handle("POST", "/api/chat", {"message": "150 out on 1"})
+    assert status == 200 and r["plan"]["club"] == "7i" and r["plan"]["clubs"] == ["Driver", "7i", "PW"]
+    assert app.handle("POST", "/api/chat", {"plan_action": "bogus"})[0] == 400
+    status, r = app.handle("POST", "/api/chat", {"plan_action": "approve"})
+    assert status == 200 and r == {"reply": "7-iron, centre of the green."}
+
+    app.handle("POST", "/api/modes", {"competition": True})
+    assert app.pipeline.competition
+    status, s = app.handle("POST", "/api/shot", {"hole": "1", "yards_out": 150})
+    assert status == 200 and s["competition"] and "plays_like" not in s and "club" not in s
+    assert app.handle("POST", "/api/aim", {"hole": "1", "yards_out": 150})[0] == 403
+    status, h = app.handle("GET", "/api/hole/1", {})
+    assert status == 200 and "elevation_tee_to_green_ft" not in h
+
+    other = App(ctx, LocalAgentChat(ctx, m), competition=True)  # a chat that could still give advice
+    assert other.modes() == {"competition": True, "approve_plan": None}
+    assert other.handle("POST", "/api/chat", {"message": "150 out on 1"})[0] == 409
+    assert other.handle("POST", "/api/modes", {"approve_plan": True})[0] == 409

@@ -1,7 +1,9 @@
 """The sequential caddie: intake agent -> code (resolve, tools, fact sheet) -> strategist agent -> writer agent -> grounding check.
 
-    split=True   three agents: intake, strategist (structured decision), writer
-    split=False  two agents: intake, advisor (decides and writes in one call)
+    split=True         three agents: intake, strategist (structured decision), writer
+    split=False        two agents: intake, advisor (decides and writes in one call)
+    approve_plan=True  the golfer approves (or changes) the strategist's plan before the writer runs
+    competition=True   Rule 4.3: distances, forecast and bag only, no advice
 
 Each agent sees one short prompt and nothing else: no tool definitions, no raw
 tool JSON, no chat history. What carries over between questions (hole, ball
@@ -11,17 +13,20 @@ the point on a local model with a short context window.
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
 from ..agent.tools import CaddieContext
+from ..competition import DISTANCE_ONLY, NOTICE
 from ..grounding import allowed_numbers, club_mentions, ungrounded
 from ..llm import ChatModel, ChatResult, LLMError, parse_json
 from . import prompts
-from .facts import fact_sheet, gather, remember, resolve, sanity
+from .facts import _bag_club, fact_sheet, gather, remember, resolve, sanity
 from .models import Decision, PipelineReply, Resolved, RoundState, ShotQuery, Stage
 
 DECIDES = {"shot_advice", "tee_plan", "club_check"}  # intents that get a strategist decision
@@ -51,24 +56,66 @@ def field_guide(model: type[BaseModel]) -> str:
     return "\n".join(lines)
 
 
+# Short replies to a plan that is waiting for approval (typed instead of using the buttons).
+_APPROVE = re.compile(r"(y|yes|yep|yeah|ok|okay|approved?|go|go ahead|sounds good|do it|let'?s go|good|perfect)[\s.!]*",
+                      re.IGNORECASE)
+_CANCEL = re.compile(r"(no|nope|cancel|skip|scrap it|never ?mind)[\s.!]*", re.IGNORECASE)
+_SAFER = re.compile(r"\b(safer|play (it )?safe|more conservative|less risk|lay ?up)\b", re.IGNORECASE)
+_RISK = {"attack": 2, "safe": 1, "info": 1, "lay_up": 0}
+
+
+@dataclass
+class _Pending:
+    """A plan waiting for the golfer, and what the writer needs once they answer."""
+
+    reply: PipelineReply
+    text: str  # the golfer's question
+    allowed: list[float]
+    since: float  # perf_counter when the plan went out
+
+
+def plan_text(d: Decision) -> str:
+    """The plan as the golfer sees it before approving (built in code, from the checked decision)."""
+    play = {"attack": "attack", "safe": "play safe", "lay_up": "lay up", "info": ""}[d.play]
+    lines = [f"Plan: **{d.club}**, {d.target.rstrip('.')}" + (f" ({play})" if play else "") + "."]
+    lines += [f"- {r.rstrip('.')}." for r in d.reasons]
+    if d.risk:
+        lines.append(f"Avoid: {d.risk.rstrip('.')}.")
+    lines.append("Approve it, pick another club, or ask for a safer play.")
+    return "\n".join(lines)
+
+
 class CaddiePipeline:
+    """`approve_plan`: stop after the strategist and wait for the golfer (resume() or a short typed reply).
+    It needs a structured decision, so it runs strategist + writer even when split is False.
+    `competition`: Rule 4.3 mode, distances, forecast and bag only (see ..competition)."""
+
     def __init__(self, ctx: CaddieContext, intake: ChatModel, strategist: ChatModel | None = None,
-                 writer: ChatModel | None = None, split: bool = True) -> None:
+                 writer: ChatModel | None = None, split: bool = True, approve_plan: bool = False,
+                 competition: bool = False) -> None:
         self.ctx = ctx
         self.intake_model = intake
         self.strategist_model = strategist or intake
         self.writer_model = writer or self.strategist_model
         self.split = split
+        self.approve_plan = approve_plan
+        self.competition = competition
         self.state = RoundState()
+        self.pending: _Pending | None = None
 
     @property
     def name(self) -> str:
         return "pipeline-3" if self.split else "pipeline-2"
 
+    @property
+    def clubs(self) -> list[str]:
+        return [c.name for c in self.ctx.player.clubs]
+
     def reset(self, ctx: CaddieContext | None = None) -> None:
         if ctx is not None:
             self.ctx = ctx
         self.state = RoundState()
+        self.pending = None
 
     # ---- stages -----------------------------------------------------------------
 
@@ -106,14 +153,19 @@ class CaddiePipeline:
 
     def ask(self, text: str, ball: dict[str, float] | None = None, hole: str | None = None) -> PipelineReply:
         """`ball` ({lat, lon}) and `hole`: what the UI map shows, if anything."""
+        if self.pending is not None:
+            if action := self._plan_answer(text):
+                return self.resume(*action)
+            self.pending = None  # a new question: the waiting plan lapses
         if hole and hole != self.state.hole:
             self.state = RoundState(hole=str(hole))  # the map moved to another hole: start it from the tee
-        reply = PipelineReply(text="")
+        reply = PipelineReply(text="", competition=self.competition)
         try:
             self._run(reply, text, ball)
         except (LLMError, ValidationError) as err:
             reply.error = f"{type(err).__name__}: {str(err)[:300]}"
             reply.text = reply.text or "Sorry, I didn't catch that. Can you say it again with the hole and distance?"
+            self.pending = None
         return reply
 
     def _run(self, reply: PipelineReply, text: str, ball: dict[str, float] | None) -> None:
@@ -137,34 +189,77 @@ class CaddiePipeline:
             reply.text = prompts.OTHER
             return
         remember(self.state, r)
+        # 2b. competition mode: distances only, said by code (no agent sees a question it could advise on)
+        if self.competition and r.intent in DISTANCE_ONLY:
+            reply.tool_outputs = self._code(reply, "tools", lambda: gather(ctx, r, distances_only=True))
+            reply.facts = self._code(reply, "competition",
+                                     lambda: fact_sheet(ctx, r, reply.tool_outputs, distances_only=True))
+            reply.text = reply.facts if r.intent == "hole_info" else f"{NOTICE}\n\n{reply.facts}"
+            return
         # 3. code: run the tools this intent needs, then the fact sheet
         reply.tool_outputs = self._code(reply, "tools", lambda: gather(ctx, r))
         reply.facts = self._code(reply, "fact sheet", lambda: fact_sheet(ctx, r, reply.tool_outputs))
         reply.stages[-1].detail["chars"] = len(reply.facts)
-        clubs = [c.name for c in ctx.player.clubs]
         allowed = allowed_numbers([reply.facts, text, *(o[2] for o in reply.tool_outputs)])
 
-        # 4. strategist (split) or advisor (merged)
-        if r.intent in DECIDES and self.split:
-            d: Decision = self._structured(
-                reply, "strategist", self.strategist_model,
-                prompts.STRATEGIST.format(player=player, facts=reply.facts), text, Decision)
-            fixed = self._check_decision(d, clubs, reply)
-            if fixed:
-                reply.stages[-1].detail["club_corrected"] = f"{d.club} -> {fixed}"
-                d.club = fixed
-            reply.decision = d
-            system = prompts.WRITER.format(player=player, facts=reply.facts,
-                                           decision=d.model_dump_json(indent=1))
-            stage = "writer"
+        # 4. strategist (split, or when the golfer approves plans) or advisor (merged)
+        if r.intent in DECIDES and (self.split or self.approve_plan):
+            self._decide(reply, text, allowed)
+            if self.approve_plan:  # human checkpoint: the writer waits for the golfer
+                self.pending = _Pending(reply, text, allowed, time.perf_counter())
+                reply.awaiting_approval = True
+                reply.text = plan_text(reply.decision)
+                return
+            system, stage, model = self._writer_system(reply), "writer", self.writer_model
         elif r.intent in DECIDES:
             system, stage = prompts.ADVISOR.format(player=player, facts=reply.facts), "advisor"
+            model = self.strategist_model
         else:
-            system, stage = prompts.INFO.format(player=player, facts=reply.facts), "answer"
-        model = self.writer_model if stage == "writer" else self.strategist_model
+            rules = prompts.COMPETITION_RULES if self.competition else ""
+            system, stage = prompts.INFO.format(player=player, facts=reply.facts, rules=rules), "answer"
+            model = self.strategist_model
+        self._write(reply, stage, model, system, text, allowed)
+
+    def _decide(self, reply: PipelineReply, text: str, allowed: list[float],
+                safer_than: Decision | None = None) -> Decision:
+        """Strategist call, then code checks: a club from the bag, and no reason or risk with an invented number
+        (the golfer reads these in the plan before anything is written)."""
+        user, stage = text, "strategist"
+        if safer_than is not None:
+            user += ("\n\nThe golfer wants a safer play than this one: " + safer_than.model_dump_json()
+                     + ". Keep the ball further from the main risk, even if it costs distance.")
+            stage = "strategist (safer)"
+        d: Decision = self._structured(reply, stage, self.strategist_model,
+                                       prompts.STRATEGIST.format(player=self.ctx.player.name, facts=reply.facts),
+                                       user, Decision)
+        detail = reply.stages[-1].detail
+        clubs = self.clubs
+        if fixed := self._check_decision(d, clubs, reply):
+            detail["club_corrected"] = f"{d.club} -> {fixed}"
+            d.club = fixed
+        kept = [x for x in d.reasons if not ungrounded(x, allowed, clubs)]
+        if len(kept) < len(d.reasons):
+            detail["reasons_dropped"] = len(d.reasons) - len(kept)
+            d.reasons = kept
+        if d.risk and ungrounded(d.risk, allowed, clubs):
+            detail["risk_dropped"] = d.risk
+            d.risk = None
+        if safer_than is not None and _RISK[d.play] > _RISK[safer_than.play]:
+            detail["not_safer"] = f"{safer_than.play} -> {d.play}"
+        reply.decision = d
+        return d
+
+    def _writer_system(self, reply: PipelineReply, note: str = "") -> str:
+        return prompts.WRITER.format(player=self.ctx.player.name, facts=reply.facts,
+                                     decision=reply.decision.model_dump_json(indent=1), note=note)
+
+    def _write(self, reply: PipelineReply, stage: str, model: ChatModel, system: str, text: str,
+               allowed: list[float]) -> None:
+        """5. The talking agent, then code: every number must come from the facts; one rewrite, then a
+        code-built reply."""
+        clubs = self.clubs
         first = self._llm(reply, stage, model, system, text)
         out = first.text
-        # 5. code: every number must come from the facts; one rewrite, then a code-built reply
         bad = ungrounded(out, allowed, clubs)
         reply.ungrounded_first_try = bad
         if not out.strip():  # e.g. a thinking model spent its whole output budget reasoning
@@ -179,6 +274,67 @@ class CaddiePipeline:
                 out = self._template(reply)
                 reply.fallback_used = True
         reply.text = out
+
+    # ---- the human checkpoint -------------------------------------------------------
+
+    def _plan_answer(self, text: str) -> tuple[str, str | None] | None:
+        """A short typed reply to a waiting plan ("yes", "safer", "6 iron"), or None for a new question."""
+        core = re.sub(r"\s*\([^)]*\)\s*$", "", text).strip()  # the UI may append "(I'm on hole 3.)"
+        if len(core.split()) > 6:
+            return None
+        if _APPROVE.fullmatch(core):
+            return "approve", None
+        if _CANCEL.fullmatch(core):
+            return "cancel", None
+        if _SAFER.search(core):
+            return "safer", None
+        hits = club_mentions(core, self.clubs)
+        return ("club", hits[0]) if len(hits) == 1 else None
+
+    def resume(self, action: str, club: str | None = None) -> PipelineReply:
+        """The golfer's answer to the waiting plan: approve, club (use `club` instead), safer (ask the
+        strategist again; the new plan waits too) or cancel."""
+        if action not in {"approve", "club", "safer", "cancel"}:
+            raise ValueError(f"unknown plan action {action!r}")
+        p = self.pending
+        if p is None:
+            return PipelineReply(text="There's no plan waiting. Ask me about a shot.", competition=self.competition)
+        reply, d = p.reply, p.reply.decision
+        reply.stages.append(Stage("approval", "human", time.perf_counter() - p.since,
+                                  detail={"action": action, **({"club": club} if club else {})}))
+        reply.error = None
+        if action == "cancel":
+            self.pending, reply.awaiting_approval = None, False
+            reply.text = "OK, scrap that plan. Ask again when you're ready."
+            return reply
+        if action == "safer":
+            try:
+                new = self._decide(reply, p.text, p.allowed, safer_than=d)
+            except (LLMError, ValidationError) as err:
+                reply.error = f"{type(err).__name__}: {str(err)[:300]}"
+                reply.decision = d
+                reply.text = "I couldn't find a safer play. " + plan_text(d)
+                return reply
+            p.since = time.perf_counter()
+            same = new.club == d.club and new.play == d.play
+            reply.text = ("I'd still play it this way. " if same else "") + plan_text(new)
+            return reply
+        note = ""
+        if action == "club":
+            name = _bag_club(self.ctx, club or "")
+            if name is None:
+                reply.text = f"I don't see a {club} in your bag ({', '.join(self.clubs)}). " + plan_text(d)
+                return reply
+            if name != d.club:
+                d.club, d.reasons = name, []  # the strategist's reasons argued for its own club
+                note = prompts.GOLFER_CLUB.format(club=name)
+        self.pending, reply.awaiting_approval = None, False
+        try:
+            self._write(reply, "writer", self.writer_model, self._writer_system(reply, note), p.text, p.allowed)
+        except LLMError as err:
+            reply.error = f"{type(err).__name__}: {str(err)[:300]}"
+            reply.text, reply.fallback_used = plan_text(d).rsplit("\n", 1)[0], True  # the plan itself, approved
+        return reply
 
     def _check_decision(self, d: Decision, clubs: list[str], reply: PipelineReply) -> str | None:
         """Return a corrected club name if the strategist named one that isn't in the bag."""
@@ -214,6 +370,8 @@ def summary(reply: PipelineReply) -> dict[str, Any]:
                     "out": s.output_tokens} for s in reply.stages],
         "ungrounded_first_try": reply.ungrounded_first_try,
         "fallback_used": reply.fallback_used,
+        "awaiting_approval": reply.awaiting_approval,
+        "competition": reply.competition,
         "error": reply.error,
     }
 

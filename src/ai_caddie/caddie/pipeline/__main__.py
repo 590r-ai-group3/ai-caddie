@@ -5,6 +5,9 @@
 
 Course and player come from data/caddie.yaml (--config for another course).
 Commands: /trace (last run's stages), /reset, /quit.
+
+--approve: the strategist's plan is shown first; answer "yes", "safer", a club ("6 iron") or "no".
+--competition: Rule 4.3 mode, distances, forecast and bag only.
 """
 from __future__ import annotations
 
@@ -24,13 +27,16 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--num-ctx", type=int, default=16384)
     ap.add_argument("--no-think", action="store_true", help="turn off a local thinking model's reasoning")
     ap.add_argument("--explain", action="store_true", help="print the trace after every reply")
+    ap.add_argument("--approve", action="store_true", help="approve the strategist's plan before the caddie answers")
+    ap.add_argument("--competition", action="store_true", help="Rule 4.3: distances, forecast and bag only")
     args = ap.parse_args(argv)
 
     kw = {"num_ctx": args.num_ctx, "think": False if args.no_think else None}
     model = make_model(args.model, **kw)
     intake = make_model(args.intake_model, **kw) if args.intake_model else model
     ctx = load_context(args.config)
-    caddie = CaddiePipeline(ctx, intake, model, split=not args.merged)
+    caddie = CaddiePipeline(ctx, intake, model, split=not args.merged, approve_plan=args.approve,
+                            competition=args.competition)
     print(f"Caddie ({caddie.name}, {model.name}) ready: {ctx.course.name}. /quit to stop.")
     last = None
     while True:

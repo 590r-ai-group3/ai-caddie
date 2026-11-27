@@ -96,9 +96,13 @@ def _bag_club(ctx: CaddieContext, name: str) -> str | None:
     return hits[0] if hits else None
 
 
-def gather(ctx: CaddieContext, r: Resolved) -> list[tuple[str, dict[str, Any], str, bool]]:
-    """Run the tools this kind of question needs (fixed per intent: no model picks tools here)."""
+def gather(ctx: CaddieContext, r: Resolved, distances_only: bool = False) -> list[tuple[str, dict[str, Any], str, bool]]:
+    """Run the tools this kind of question needs (fixed per intent: no model picks tools here).
+
+    `distances_only` (competition mode): the shot or hole overview, cut down to distance and direction."""
     pos = r.tool_args
+    if distances_only:
+        return _distances(ctx, r)
     plan: list[tuple[str, dict[str, Any]]] = {
         "shot_advice": [("shot", {"hole": r.hole, **pos, "club": None}), ("aim", {"hole": r.hole, **pos})],
         "tee_plan": [("hole_overview", {"hole": r.hole}), ("aim", {"hole": r.hole, **pos})],
@@ -119,6 +123,17 @@ def gather(ctx: CaddieContext, r: Resolved) -> list[tuple[str, dict[str, Any], s
             text = json.dumps(d)
         out.append((name, args, text, err))
     return out
+
+
+def _distances(ctx: CaddieContext, r: Resolved) -> list[tuple[str, dict[str, Any], str, bool]]:
+    from ..competition import overview_distances, shot_distances
+
+    if r.intent in {"tee_plan", "hole_info"}:
+        name, args, strip = "hole_overview", {"hole": r.hole}, overview_distances
+    else:
+        name, args, strip = "shot", {"hole": r.hole, **r.tool_args, "club": None}, shot_distances
+    text, err = run_tool(ctx, name, args)
+    return [(name, args, text if err else json.dumps(strip(json.loads(text))), err)]
 
 
 # ---- fact sheet ------------------------------------------------------------------
@@ -185,7 +200,8 @@ def _wind_line(cross: float | None) -> str | None:
     return f"Crosswind {abs(cross):.0f} mph, pushes the ball {'right' if cross > 0 else 'left'}."
 
 
-def facts_shot(ctx: CaddieContext, d: dict[str, Any], with_club: bool) -> list[str]:
+def facts_shot(ctx: CaddieContext, d: dict[str, Any], with_club: bool, distances_only: bool = False) -> list[str]:
+    """`distances_only`: competition mode, just what a rangefinder would say (no plays-like, club or wind)."""
     w = d["where"]
     lines = []
     if d["position"] == "tee":
@@ -193,12 +209,13 @@ def facts_shot(ctx: CaddieContext, d: dict[str, Any], with_club: bool) -> list[s
     else:
         side = "on the hole line" if w["side"] == "on_line" else f"{abs(w['offset_yards']):.0f} yd {w['side']} of the hole line"
         lines.append(f"Hole {d['hole']}, par {d['par']}. Ball: {_yd(w['to_pin_yards'])} yd to the pin, {side}.")
-    lines += _plays_like(d["plays_like"], "To the pin")
-    lines.append(_club_line(ctx, d["club"], "Club for the asked club" if with_club else "Club for the pin distance"))
+    if not distances_only:
+        lines += _plays_like(d["plays_like"], "To the pin")
+        lines.append(_club_line(ctx, d["club"], "Club for the asked club" if with_club else "Club for the pin distance"))
     if g := d.get("green"):
         lines.append(f"Green: front {_yd(g['front_yards'])}, centre {_yd(g['center_yards'])}, "
                      f"back {_yd(g['back_yards'])} yd.")
-    if wl := _wind_line(d.get("crosswind_mph")):
+    if not distances_only and (wl := _wind_line(d.get("crosswind_mph"))):
         lines.append(wl)
     if d.get("hazards"):
         lines.append("Hazards on the way:")
@@ -236,10 +253,13 @@ def facts_aim(ctx: CaddieContext, d: dict[str, Any]) -> list[str]:
 
 
 def facts_overview(ctx: CaddieContext, d: dict[str, Any]) -> list[str]:
+    """Without `elevation_tee_to_green_ft` (competition mode strips it) the elevation goes unsaid."""
+    to_pin = f"From the tee: {_yd(d['to_pin_yards'])} yd to the pin"
+    if (elev := d.get("elevation_tee_to_green_ft")) is not None:
+        to_pin += f"; green is {abs(elev):.0f} ft {'above' if elev >= 0 else 'below'} the tee"
     lines = [f"Hole {d['hole']}, par {d['par']}" + (f", handicap {d['handicap']}" if d.get("handicap") else "")
              + (f", {d['card_yards']} yd on the card from the {d['tee_set']} tees" if d.get("card_yards") else "") + ".",
-             f"From the tee: {_yd(d['to_pin_yards'])} yd to the pin; green is {abs(d['elevation_tee_to_green_ft']):.0f} ft "
-             f"{'above' if d['elevation_tee_to_green_ft'] >= 0 else 'below'} the tee."]
+             to_pin + "."]
     if g := d.get("green"):
         lines.append(f"Green from the tee: front {_yd(g['front_yards'])}, centre {_yd(g['center_yards'])}, "
                      f"back {_yd(g['back_yards'])} yd.")
@@ -271,7 +291,8 @@ def facts_conditions(d: dict[str, Any]) -> list[str]:
             f"wind {d['wind_speed_10m_mph']:.0f} mph{gust} from {d['wind_from_deg']:.0f} degrees (true)."]
 
 
-def fact_sheet(ctx: CaddieContext, r: Resolved, outputs: list[tuple[str, dict[str, Any], str, bool]]) -> str:
+def fact_sheet(ctx: CaddieContext, r: Resolved, outputs: list[tuple[str, dict[str, Any], str, bool]],
+               distances_only: bool = False) -> str:
     lines: list[str] = []
     notes: list[str] = []
     for name, args, text, err in outputs:
@@ -280,7 +301,7 @@ def fact_sheet(ctx: CaddieContext, r: Resolved, outputs: list[tuple[str, dict[st
             lines.append(f"({name} failed: {d.get('error')})")
             continue
         if name == "shot":
-            lines += facts_shot(ctx, d, with_club=bool(args.get("club")))
+            lines += facts_shot(ctx, d, with_club=bool(args.get("club")), distances_only=distances_only)
         elif name == "aim":
             lines += facts_aim(ctx, d)
         elif name == "hole_overview":

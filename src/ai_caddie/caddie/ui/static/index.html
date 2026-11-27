@@ -86,6 +86,12 @@ textarea { flex: 1; resize: none; height: 40px; border: 1px solid var(--line); b
 .drawbar { background: var(--panel); color: var(--ink); padding: 6px 8px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.3); font-size: 12.5px; display: flex; gap: 4px; align-items: center; flex-wrap: wrap; max-width: 330px; }
 .drawbar button { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 3px 7px; cursor: pointer; font: inherit; }
 .drawbar button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.modes { display: flex; gap: 10px; padding: 0 16px 6px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+.modes label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.modes[hidden] { display: none; }
+.comp { display: inline-block; background: var(--warn); color: #000; border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 650; vertical-align: 2px; }
+.plan { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+.plan select { font: inherit; font-size: 12.5px; border: 1px solid var(--line); border-radius: 6px; padding: 4px; background: var(--panel); color: var(--ink); }
 .tabs { display: none; }
 .badge { display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; background: var(--accent); vertical-align: 2px; }
 .leaflet-tooltip.yd { background: rgba(0,0,0,.7); color: #fff; border: 0; font-weight: 600; }
@@ -147,6 +153,10 @@ textarea { flex: 1; resize: none; height: 40px; border: 1px solid var(--line); b
     <section id="info"><p class="muted">Pick a hole.</p></section>
     <section id="chat">
       <div class="head"><span id="chatname">Caddie</span><button class="btn" id="newchat" type="button">New chat</button></div>
+      <div class="modes" id="modes" hidden>
+        <label title="See the caddie's plan (club, target, risk) and approve or change it before the caddie answers"><input type="checkbox" id="optApprove"> Approve plans</label>
+        <label title="Rule 4.3: distances, the forecast and your own carries only. No plays-like, club or aim."><input type="checkbox" id="optComp"> Competition round</label>
+      </div>
       <div id="log"></div>
       <div>
         <div class="ctx" id="ctx"></div>
@@ -283,10 +293,10 @@ async function loadOverview(ref) {
     const g = h.green || {};
     const legs = h.doglegs.length ? h.doglegs.map((d) => `<span class="chip">Dogleg ${d.direction} ${Math.round(d.turn_deg)}° at ${yd(d.from_start_yards)} yd</span>`).join("") : `<span class="chip">Straight</span>`;
     $("#info").innerHTML = `
-      <h2>Hole ${esc(h.hole)} · Par ${esc(h.par ?? "?")}${h.handicap ? ` · HCP ${esc(h.handicap)}` : ""}</h2>
+      <h2>Hole ${esc(h.hole)} · Par ${esc(h.par ?? "?")}${h.handicap ? ` · HCP ${esc(h.handicap)}` : ""}${h.competition ? ` <span class="comp">Competition</span>` : ""}</h2>
       <div class="muted">${esc(state.data.tee_set || "default")} tees · card ${yd(h.card_yards)} yd</div>
       <div class="row"><span class="chip">Pin ${yd(h.to_pin_yards)}</span><span class="chip">Green ${yd(g.front_yards)} / ${yd(g.center_yards)} / ${yd(g.back_yards)}</span>
-        <span class="chip">Elev ${sgn(h.elevation_tee_to_green_ft)} ft</span>${legs}</div>
+        ${h.elevation_tee_to_green_ft != null ? `<span class="chip">Elev ${sgn(h.elevation_tee_to_green_ft)} ft</span>` : ""}${legs}</div>
       ${hazardTable(h.hazards_from_tee, "Hazards from the tee")}
       ${(h.data_warnings || []).map((w) => `<div class="note">Map: ${esc(w)}</div>`).join("")}
       <p class="muted" style="margin-top:8px">${TAP} the map to place your ball, or get the numbers from the tee.</p>
@@ -456,6 +466,7 @@ async function shot(ball) {
   try {
     const s = await api("/api/shot", { hole: ref, lat: ball?.lat ?? null, lon: ball?.lon ?? null });
     if (state.hole !== ref) return;
+    if (s.competition) return competitionShot(s, ref, ball);
     const p = s.plays_like, c = s.club, g = s.green || {};
     const pin = state.data.geojson.features.find((f) => f.properties.kind === "pin" && f.properties.ref === ref);
     if (ball && pin) {
@@ -487,6 +498,27 @@ async function shot(ball) {
     $("#info").innerHTML = `<h2>Hole ${esc(ref)}</h2><p class="err">${esc(e.message)}</p><div class="btns"><button class="btn" id="back">Hole overview</button></div>`;
     $("#back").onclick = () => clearBall(true);
   }
+}
+
+// Competition round (Rule 4.3): what a rangefinder shows, nothing worked out from it.
+function competitionShot(s, ref, ball) {
+  const g = s.green || {}, w = s.where;
+  const pin = state.data.geojson.features.find((f) => f.properties.kind === "pin" && f.properties.ref === ref);
+  if (ball && pin) {
+    const [lon, lat] = pin.geometry.coordinates;
+    L.polyline([[ball.lat, ball.lon], [lat, lon]], { color: "#ffeb3b", weight: 2, dashArray: "4 6" })
+      .bindTooltip(`${yd(w.to_pin_yards)} yd`, { permanent: true, className: "yd", direction: "center" }).addTo(shotLayer);
+  }
+  $("#info").innerHTML = `
+    <h2>Hole ${esc(s.hole)} · Par ${esc(s.par ?? "?")} <span class="comp">Competition</span> <span class="muted" style="font-weight:400;font-size:13px">from ${s.position === "tee" ? "the tee" : "your ball"}</span></h2>
+    <div class="row" style="align-items:flex-end;gap:18px"><div><div class="muted">To the pin</div><div class="big">${yd(w.to_pin_yards)}</div></div></div>
+    <div class="row"><span class="chip">Green ${yd(g.front_yards)} / ${yd(g.center_yards)} / ${yd(g.back_yards)}</span>
+      <span class="chip">${esc(w.side.replace("_", " "))}${w.side !== "on_line" ? ` ${yd(Math.abs(w.offset_yards))} yd` : ""}</span></div>
+    ${hazardTable(s.hazards, "Hazards on the line")}
+    <div class="muted" style="font-size:12.5px;margin-top:6px">Distances only: no plays-like, club or aim in a competition round (Rule 4.3).</div>
+    <div class="btns"><button class="btn" id="back">Hole overview</button>${locateButton()}</div>`;
+  $("#back").onclick = () => clearBall(true);
+  wireLocate();
 }
 
 function startPoint(ref, ball) {
@@ -590,13 +622,67 @@ async function send(text) {
   const pending = addMsg("caddie", `<span class="spin"></span> <span class="muted">Thinking…</span>`);
   try {
     const r = await api("/api/chat", { message: text + context, hole: state.hole, ball: state.ball });
-    pending.innerHTML = md(r.reply || "(no reply)");
+    showReply(pending, r);
     const tab = document.querySelector('.tabs [data-tab="chat"]');
     if (narrow.matches && document.querySelector("aside").dataset.tab !== "chat" && !tab.querySelector(".badge")) tab.insertAdjacentHTML("beforeend", `<span class="badge" aria-label="new reply"></span>`);
   } catch (e) {
     pending.innerHTML = `<span class="err">${esc(e.message)}</span>`;
   } finally { busy = false; $("#log").scrollTop = $("#log").scrollHeight; }
 }
+
+// A caddie reply; with `plan`, the strategist's plan is waiting: approve it, change the club or ask for safer.
+function showReply(el, r) {
+  el.innerHTML = md(r.reply || "(no reply)");
+  if (!r.plan) return;
+  const opts = r.plan.clubs.map((c) => `<option${c === r.plan.club ? " selected" : ""}>${esc(c)}</option>`).join("");
+  el.insertAdjacentHTML("beforeend", `<div class="plan">
+    <button class="btn primary" data-act="approve">Approve</button>
+    <select aria-label="Club">${opts}</select><button class="btn" data-act="club">Use this club</button>
+    <button class="btn" data-act="safer">Play safer</button>
+    <button class="btn" data-act="cancel">Skip</button></div>`);
+  el.querySelectorAll(".plan button").forEach((b) => (b.onclick = () => planAction(el, b.dataset.act, el.querySelector(".plan select").value)));
+}
+
+async function planAction(card, act, club) {
+  if (busy) return;
+  busy = true;
+  card.querySelectorAll(".plan button, .plan select").forEach((x) => (x.disabled = true));
+  const label = { approve: "Approved", club: `Use the ${club}`, safer: "Play safer", cancel: "Skip" }[act];
+  addMsg("user", esc(label));
+  const pending = addMsg("caddie", `<span class="spin"></span> <span class="muted">${act === "safer" ? "Rethinking…" : "Thinking…"}</span>`);
+  try {
+    showReply(pending, await api("/api/chat", { plan_action: act, club: act === "club" ? club : null }));
+  } catch (e) {
+    pending.innerHTML = `<span class="err">${esc(e.message)}</span>`;
+  } finally { busy = false; $("#log").scrollTop = $("#log").scrollHeight; }
+}
+
+async function setMode(change) {
+  // The note goes in right away, so it lands above any question asked while the switch is saving.
+  const note = addMsg("caddie", `<span class="spin"></span>`);
+  try {
+    state.data.modes = await api("/api/modes", change);
+  } catch (e) { note.innerHTML = `<span class="err">${esc(e.message)}</span>`; showModes(); return; }
+  showModes();
+  if ("competition" in change) {
+    note.innerHTML = md(state.data.modes.competition
+      ? "**Competition round.** Distances, the forecast and your own carries only: no plays-like, club or aim (Rule 4.3)."
+      : "Competition mode off: full advice again.");
+    if (state.hole) state.ball ? shot(state.ball) : loadOverview(state.hole);
+  } else {
+    note.innerHTML = md(state.data.modes.approve_plan
+      ? "I'll show you my plan first; approve it or change it before I explain it." : "Plan approval off.");
+  }
+}
+
+function showModes() {
+  const m = state.data.modes || {};
+  $("#modes").hidden = m.approve_plan == null;  // only the sequential caddie has these switches
+  $("#optApprove").checked = !!m.approve_plan;
+  $("#optComp").checked = !!m.competition;
+}
+$("#optApprove").onchange = (e) => setMode({ approve_plan: e.target.checked });
+$("#optComp").onchange = (e) => setMode({ competition: e.target.checked });
 
 $("#form").onsubmit = (e) => { e.preventDefault(); const t = $("#input").value; $("#input").value = ""; send(t); };
 $("#input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#form").requestSubmit(); } });
@@ -611,6 +697,7 @@ $("#newchat").onclick = async () => { $("#log").innerHTML = ""; try { await api(
   setupCourseMenu(d);
   $("#subtitle").textContent = `${d.player} · ${d.tee_set || "default"} tees`;
   $("#chatname").textContent = d.chat ? `Caddie · ${d.chat}` : "Caddie (chat off)";
+  showModes();
   const button = (label, title, onclick, ref) => {
     const b = document.createElement("button");
     b.textContent = label; b.title = title; b.onclick = onclick;

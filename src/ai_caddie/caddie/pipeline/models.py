@@ -76,7 +76,7 @@ class Resolved:
 @dataclass
 class Stage:
     name: str
-    kind: Literal["llm", "code"]
+    kind: Literal["llm", "code", "human"]
     seconds: float
     input_tokens: int = 0
     output_tokens: int = 0
@@ -95,3 +95,5 @@ class PipelineReply:
     ungrounded_first_try: list[float] = field(default_factory=list)
     fallback_used: bool = False
     error: str | None = None
+    awaiting_approval: bool = False  # the strategist's plan is waiting for the golfer (approve_plan on)
+    competition: bool = False  # answered under competition mode (distances only)

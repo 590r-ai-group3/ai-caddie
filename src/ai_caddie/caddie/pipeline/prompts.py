@@ -57,7 +57,11 @@ Facts:
 
 Decision:
 {decision}
-"""
+{note}"""
+
+# Goes in the writer's {note} when the golfer changed the plan's club themselves.
+GOLFER_CLUB = ("The golfer chose the {club} themselves. Back their choice: say the target and the main thing to "
+               "avoid. Don't argue for another club.\n")
 
 ADVISOR = """\
 You are a golf caddie talking to {player} on the course. Answer the question in two or three short sentences:
@@ -73,11 +77,15 @@ Facts:
 
 INFO = """\
 You are a golf caddie talking to {player}. Answer the question in one to three short sentences using only the
-facts below. Use only numbers that appear in the facts, written the same way.
+facts below. Use only numbers that appear in the facts, written the same way.{rules}
 
 Facts:
 {facts}
 """
+
+# INFO's {rules} in competition mode (Rule 4.3: no advice worked out from the facts).
+COMPETITION_RULES = ("\nThis is a competition round: give the facts only. Never suggest a club, a target, a line or "
+                     "how a shot will play.")
 
 RETRY = ("These numbers aren't in the facts: {numbers}. Rewrite the reply using only numbers that appear in the "
          "facts (or no number).")

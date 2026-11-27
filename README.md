@@ -60,6 +60,8 @@ pipeline-3  user ─▶ [intake agent] ─▶ code: resolve + tools + fact sheet
 - **Code** keeps the round state (hole, ball position) instead of the chat history, picks the tools per intent (no model choosing tools), and boils their JSON down to a ~15-line fact sheet with every number pre-rounded and every difference pre-computed.
 - **Strategist** returns a typed `Decision` (club from the bag, target, play, reasons); **writer** turns it into two or three sentences. `pipeline-2` merges those two into one advisor call.
 - **Number check** (spec §2.6 guardrail): any number in the reply that isn't in the facts triggers one rewrite, then a code-built reply.
+- **Plan approval** (`--approve` / `--approve-plans`, or the "Approve plans" switch in the UI): the pipeline stops after the strategist and shows the plan (club, target, play, reasons, risk). The golfer approves it, picks another club, asks for a safer play (the strategist runs again), or skips it. The writer only runs after that. Turning approval on brings the strategist in even in `pipeline-2`. Reasons or risks that contain a number not in the facts are dropped before the golfer sees them.
+- **Competition mode** (`--competition`, or the "Competition round" switch in the UI): follows Rule 4.3a of the Rules of Golf. The caddie gives distances and directions, the forecast and the golfer's own carries, and nothing worked out from them: no plays-like number, no elevation, no club, aim point or odds. Code answers shot questions without calling an agent. The Shot panel shows rangefinder numbers only, and `/api/aim` refuses. Chat backends other than the pipeline are blocked while it's on.
 
 ```bash
 uv run python -m ai_caddie.caddie.pipeline --no-think                   # chat with it (Ollama qwen3:8b)

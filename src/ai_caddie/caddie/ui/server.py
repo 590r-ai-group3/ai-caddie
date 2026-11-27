@@ -39,6 +39,7 @@ from shapely.geometry import mapping
 from shapely.geometry.base import BaseGeometry
 
 from ..agent.tools import CaddieContext, run_tool
+from ..competition import overview_distances, shot_distances
 from ..course.models import Course
 from ..course.queries import tee_position
 
@@ -154,21 +155,32 @@ class PipelineChat:
     """The sequential caddie (intake -> tools -> strategist -> writer) on Ollama or Claude."""
 
     accepts_map = True  # gets the marked ball and the hole on screen as data, not as prompt text
+    supports_modes = True  # plan approval and competition mode
 
-    def __init__(self, ctx: CaddieContext, model, split: bool = True) -> None:
+    def __init__(self, ctx: CaddieContext, model, split: bool = True, approve_plan: bool = False,
+                 competition: bool = False) -> None:
         from ..pipeline import CaddiePipeline
 
-        self.pipeline = CaddiePipeline(ctx, model, split=split)
+        self.pipeline = CaddiePipeline(ctx, model, split=split, approve_plan=approve_plan, competition=competition)
         self.name = f"Sequential caddie ({self.pipeline.name}, {model.name})"
         self.lock = threading.Lock()
 
     def reset(self, ctx: CaddieContext | None = None) -> None:
         self.pipeline.reset(ctx)
 
-    def ask(self, text: str, ball: dict[str, float] | None = None, hole: str | None = None) -> str:
+    def _out(self, r) -> dict[str, Any]:
+        out: dict[str, Any] = {"reply": r.text if not r.error else f"{r.text}\n\n({r.error})"}
+        if r.awaiting_approval and r.decision:
+            out["plan"] = {**r.decision.model_dump(), "clubs": self.pipeline.clubs}
+        return out
+
+    def ask(self, text: str, ball: dict[str, float] | None = None, hole: str | None = None) -> dict[str, Any]:
         with self.lock:
-            r = self.pipeline.ask(text, ball=ball, hole=hole)
-        return r.text if not r.error else f"{r.text}\n\n({r.error})"
+            return self._out(self.pipeline.ask(text, ball=ball, hole=hole))
+
+    def resume(self, action: str, club: str | None = None) -> dict[str, Any]:
+        with self.lock:
+            return self._out(self.pipeline.resume(action, club))
 
 
 class LocalAgentChat:
@@ -210,7 +222,8 @@ def course_configs(data_dir: str | Path = "data") -> dict[str, dict[str, str]]:
 
 
 class App:
-    def __init__(self, ctx: CaddieContext, chat, config_path: str | None = None, loader=None) -> None:
+    def __init__(self, ctx: CaddieContext, chat, config_path: str | None = None, loader=None,
+                 competition: bool = False) -> None:
         self.ctx = ctx
         self.chat = chat
         self.config_path = config_path
@@ -218,6 +231,29 @@ class App:
         self.edit_lock = threading.Lock()
         self.contexts: dict[str, CaddieContext] = {config_path: ctx} if config_path else {}
         self._loader = loader
+        self.competition = False
+        self.set_modes(competition=competition)
+
+    @property
+    def pipeline(self):
+        """The sequential caddie behind the chat, if that's the chat: only it does plan approval and competition."""
+        return self.chat.pipeline if getattr(self.chat, "supports_modes", False) else None
+
+    def modes(self) -> dict[str, Any]:
+        p = self.pipeline
+        return {"competition": self.competition, "approve_plan": p.approve_plan if p else None}
+
+    def set_modes(self, competition: bool | None = None, approve_plan: bool | None = None) -> tuple[int, Any]:
+        p = self.pipeline
+        if approve_plan is not None:
+            if p is None:
+                return 409, {"error": "plan approval needs the sequential caddie (--chat pipeline)"}
+            p.approve_plan, p.pending = bool(approve_plan), None
+        if competition is not None:
+            self.competition = bool(competition)
+            if p is not None:
+                p.competition, p.pending = self.competition, None
+        return 200, self.modes()
 
     def select(self, config: str) -> tuple[int, Any]:
         """Switch the UI (and the chat) to another course config."""
@@ -270,12 +306,17 @@ class App:
                               "bearing_deg": self._bearing(h)}
                              for r, h in c.holes.items()],
                          "chat": self.chat.name if self.chat else None, "warnings": c.warnings,
+                         "modes": self.modes(),
                          "config": self.config_path, "courses": [{"config": k, **v} for k, v in course_configs().items()]}
         if method == "GET" and path.startswith("/api/hole/"):
-            return self._tool("hole_overview", {"hole": path.rsplit("/", 1)[1]})
+            status, d = self._tool("hole_overview", {"hole": path.rsplit("/", 1)[1]})
+            return status, (overview_distances(d) if self.competition and status == 200 else d)
         if method == "POST" and path == "/api/shot":
             args = {k: body.get(k) for k in ("yards_out", "offset_yards", "lat", "lon", "club")}
-            return self._tool("shot", {"hole": str(body.get("hole")), **args})
+            status, d = self._tool("shot", {"hole": str(body.get("hole")), **args})
+            return status, (shot_distances(d) if self.competition and status == 200 else d)
+        if method == "POST" and path == "/api/modes":
+            return self.set_modes(competition=body.get("competition"), approve_plan=body.get("approve_plan"))
         if method == "POST" and path == "/api/select":
             return self.select(str(body.get("config", "")))
         if method == "POST" and path == "/api/features":
@@ -293,6 +334,8 @@ class App:
             fid = str(body.get("id", ""))
             return self._edit_features(lambda fs: [f for f in fs if f.id != fid])
         if method == "POST" and path == "/api/aim":
+            if self.competition:
+                return 403, {"error": "competition mode: no aim point or club (Rule 4.3)"}
             args = {k: body.get(k) for k in ("yards_out", "offset_yards", "lat", "lon")}
             return self._tool("aim", {"hole": str(body.get("hole")), **args})
         if method == "GET" and path == "/api/conditions":
@@ -303,14 +346,26 @@ class App:
             if body.get("reset"):
                 self.chat.reset()
                 return 200, {"reply": None}
+            if self.competition and self.pipeline is None:
+                return 409, {"error": "Competition mode only works with the sequential caddie (--chat pipeline): "
+                                      "this chat could still give advice."}
+            if body.get("plan_action"):
+                if self.pipeline is None:
+                    return 409, {"error": "plan approval needs the sequential caddie (--chat pipeline)"}
+                try:
+                    return 200, self.chat.resume(str(body["plan_action"]), body.get("club"))
+                except ValueError as err:
+                    return 400, {"error": str(err)}
+                except Exception as err:  # noqa: BLE001 - surface any backend failure in the chat panel
+                    return 502, {"error": str(err)}
             text = str(body.get("message", "")).strip()
             if not text:
                 return 400, {"error": "empty message"}
             if getattr(self.chat, "accepts_map", False):
                 ball = body.get("ball")
                 try:
-                    return 200, {"reply": self.chat.ask(text, ball=ball or None,
-                                                        hole=str(body["hole"]) if body.get("hole") else None)}
+                    out = self.chat.ask(text, ball=ball or None, hole=str(body["hole"]) if body.get("hole") else None)
+                    return 200, (out if isinstance(out, dict) else {"reply": out})
                 except Exception as err:  # noqa: BLE001 - surface any backend failure in the chat panel
                     return 502, {"error": str(err)}
             if self.config_path and Path(self.config_path).name != "caddie.yaml":
@@ -413,6 +468,10 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--model", default="ollama:qwen3:8b", help="for --chat pipeline/agent: ollama:NAME or anthropic:NAME")
     ap.add_argument("--merged", action="store_true", help="--chat pipeline: one advisor instead of strategist + writer")
     ap.add_argument("--no-think", action="store_true", help="turn off a local thinking model's reasoning")
+    ap.add_argument("--approve-plans", action="store_true",
+                    help="--chat pipeline: show the strategist's plan for approval before the caddie answers")
+    ap.add_argument("--competition", action="store_true",
+                    help="Rule 4.3 mode: distances, forecast and bag only (no plays-like, club or aim); a toggle in the UI too")
     ap.add_argument("--fixed-weather", metavar="YAML", nargs="?", const="data/eval/caddie_compare.yaml",
                     help="use the `weather:` block of this file instead of live Open-Meteo (for demos and offline use; "
                          "default file: the comparison scenarios)")
@@ -446,11 +505,14 @@ def main(argv: list[str] | None = None) -> None:
         from ..llm import make_model
 
         model = make_model(args.model, think=False if args.no_think else None)
-        chat = PipelineChat(ctx, model, split=not args.merged) if args.chat == "pipeline" else LocalAgentChat(ctx, model)
+        chat = (PipelineChat(ctx, model, split=not args.merged, approve_plan=args.approve_plans)
+                if args.chat == "pipeline" else LocalAgentChat(ctx, model))
+    if args.approve_plans and args.chat != "pipeline":
+        ap.error("--approve-plans needs --chat pipeline")
     host = "0.0.0.0" if args.phone else "127.0.0.1"
     access_key = secrets.token_urlsafe(16) if args.phone else None
     try:
-        server = ThreadingHTTPServer((host, args.port), make_handler(App(ctx, chat, args.config), access_key))
+        server = ThreadingHTTPServer((host, args.port), make_handler(App(ctx, chat, args.config, competition=args.competition), access_key))
     except OSError as err:
         if err.errno != errno.EADDRINUSE:
             raise

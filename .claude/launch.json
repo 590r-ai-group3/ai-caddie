@@ -4,20 +4,70 @@
     {
       "name": "caddie-pipeline",
       "runtimeExecutable": "uv",
-      "runtimeArgs": ["run", "python", "-m", "ai_caddie.caddie.ui", "--chat", "pipeline", "--merged", "--no-think", "--fixed-weather"],
+      "runtimeArgs": [
+        "run",
+        "python",
+        "-m",
+        "ai_caddie.caddie.ui",
+        "--chat",
+        "pipeline",
+        "--merged",
+        "--no-think",
+        "--fixed-weather"
+      ],
       "port": 8765
     },
     {
       "name": "caddie-claude-subscription",
       "runtimeExecutable": "uv",
-      "runtimeArgs": ["run", "python", "-m", "ai_caddie.caddie.ui", "--chat", "claude-code", "--fixed-weather", "--port", "8767"],
+      "runtimeArgs": [
+        "run",
+        "python",
+        "-m",
+        "ai_caddie.caddie.ui",
+        "--chat",
+        "claude-code",
+        "--fixed-weather",
+        "--port",
+        "8767"
+      ],
       "port": 8767
     },
     {
       "name": "caddie-single-agent",
       "runtimeExecutable": "uv",
-      "runtimeArgs": ["run", "python", "-m", "ai_caddie.caddie.ui", "--chat", "agent", "--no-think", "--fixed-weather", "--port", "8766"],
+      "runtimeArgs": [
+        "run",
+        "python",
+        "-m",
+        "ai_caddie.caddie.ui",
+        "--chat",
+        "agent",
+        "--no-think",
+        "--fixed-weather",
+        "--port",
+        "8766"
+      ],
       "port": 8766
+    },
+    {
+      "name": "caddie-pipeline-claude",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": [
+        "run",
+        "python",
+        "-m",
+        "ai_caddie.caddie.ui",
+        "--chat",
+        "pipeline",
+        "--merged",
+        "--model",
+        "claude-code",
+        "--fixed-weather",
+        "--port",
+        "8768"
+      ],
+      "port": 8768
     }
   ]
 }
