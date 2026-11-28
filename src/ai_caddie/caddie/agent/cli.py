@@ -17,6 +17,7 @@ from pathlib import Path
 
 import yaml
 
+from ..tracing import adopt_parent
 from .tools import CaddieContext, run_tool
 
 
@@ -86,7 +87,8 @@ def main(argv: list[str] | None = None) -> None:
         from ..compare.harness import frozen_weather
 
         frozen_weather(ctx, yaml.safe_load(Path(os.environ["CADDIE_FIXED_WEATHER"]).read_text())["weather"])
-    out, is_error = run_tool(ctx, a.tool, args)
+    with adopt_parent():  # under the Claude Code agent's turn in LangSmith, when traced
+        out, is_error = run_tool(ctx, a.tool, args)
     if a.tool == "aim" and not is_error:  # map outlines are for the UI, not the conversation
         import json
 

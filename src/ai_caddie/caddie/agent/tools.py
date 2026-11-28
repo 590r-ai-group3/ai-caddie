@@ -32,6 +32,7 @@ from ..course.strategy import AimWind, best_aim
 from ..elevation import ElevationService, ElevationUnavailable
 from ..player import PlayerProfile
 from ..plays_like import PlaysLikeConfig
+from ..tracing import span
 
 WEATHER_MAX_AGE_S = 30 * 60
 WEATHER_STALE_OK_S = 3 * 60 * 60  # if a refresh fails, keep using a reading up to this old
@@ -290,6 +291,14 @@ _HANDLERS: dict[str, Callable[..., dict[str, Any]]] = {
 
 def run_tool(ctx: CaddieContext, name: str, args: dict[str, Any]) -> tuple[str, bool]:
     """Execute a tool call. Returns (JSON text, is_error). Bad input comes back as an error the model can read."""
+    with span(name, "tool", inputs=args) as run:
+        out, is_error = _run_tool(ctx, name, args)
+        if run is not None:
+            run.end(outputs={"output": out, "is_error": is_error}, error=out if is_error else None)
+        return out, is_error
+
+
+def _run_tool(ctx: CaddieContext, name: str, args: dict[str, Any]) -> tuple[str, bool]:
     fn = _HANDLERS.get(name)
     if fn is None:
         return json.dumps({"error": f"unknown tool {name!r}"}), True

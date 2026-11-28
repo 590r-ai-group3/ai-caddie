@@ -30,6 +30,7 @@ from ..conditions import Weather
 from ..grounding import allowed_numbers, club_mentions, ungrounded
 from ..llm import ChatModel
 from ..pipeline import CaddiePipeline
+from ..tracing import DEFAULT_PROJECT, span
 
 POS_TOL_YARDS = 2.0
 
@@ -174,7 +175,10 @@ def score_turn(ctx: CaddieContext, expect: dict[str, Any], turn: Turn, said: lis
 # ---- the run -------------------------------------------------------------------------
 
 def run_comparison(ctx: CaddieContext, spec: dict[str, Any], runs: list[Approach], repeat: int = 1,
-                   only: list[str] | None = None, log: Callable[[str], None] = print) -> list[dict[str, Any]]:
+                   only: list[str] | None = None, log: Callable[[str], None] = print, model_name: str = "",
+                   label: str | None = None, project: str = DEFAULT_PROJECT) -> list[dict[str, Any]]:
+    """With LangSmith tracing on, each conversation is one trace titled "<label> · <approach> · <scenario>",
+    with a child run per turn (model calls, tools and pipeline stages under it)."""
     if spec.get("weather"):
         frozen_weather(ctx, spec["weather"])
     rows = []
@@ -185,16 +189,30 @@ def run_comparison(ctx: CaddieContext, spec: dict[str, Any], runs: list[Approach
                 caddie = ap.make(ctx)
                 said: list[str] = []
                 outputs: list[str] = []
-                for i, t in enumerate(sc["turns"]):
-                    said.append(t["say"])
-                    turn = run_turn(caddie, t["say"])
-                    score = score_turn(ctx, t.get("expect") or {}, turn, said, outputs)
-                    outputs += turn.tool_outputs
-                    rows.append({"approach": ap.name, "scenario": sc["id"], "turn": i, "repeat": rep, "say": t["say"],
-                                 "expect": t.get("expect") or {}, "score": score, **asdict(turn)})
-                    flag = "" if score["grounded"] in (True, None) else f" ungrounded={score['ungrounded']}"
-                    log(f"[{ap.name:10}] {sc['id']}#{i} {turn.seconds:5.1f}s pos={score['position']} "
-                        f"club={score.get('club_exact')} {('ERROR ' + turn.error) if turn.error else ''}{flag}")
+                title = " · ".join(x for x in (label, ap.name, sc["id"], f"rep {rep + 1}" if repeat > 1 else None) if x)
+                tags = [ap.name, sc["id"], *([model_name] if model_name else []), *([label] if label else [])]
+                with span(title, inputs={"turns": [t["say"] for t in sc["turns"]]}, tags=tags, project_name=project,
+                          metadata={"approach": ap.name, "scenario": sc["id"], "model": model_name,
+                                    "repeat": rep, "label": label}) as conv:
+                    for i, t in enumerate(sc["turns"]):
+                        said.append(t["say"])
+                        with span(f"turn {i + 1}: {t['say'][:60]}", inputs={"say": t["say"]}) as tr:
+                            turn = run_turn(caddie, t["say"])
+                            with span("score (harness check, not the caddie)", tags=["scoring"]):
+                                score = score_turn(ctx, t.get("expect") or {}, turn, said, outputs)
+                            if tr is not None:
+                                tr.end(outputs={"reply": turn.text, "score": score, "llm_calls": turn.llm_calls,
+                                                "tool_calls": turn.tool_calls},
+                                       error=turn.error)
+                        outputs += turn.tool_outputs
+                        rows.append({"approach": ap.name, "scenario": sc["id"], "turn": i, "repeat": rep,
+                                     "say": t["say"], "expect": t.get("expect") or {}, "score": score,
+                                     **asdict(turn)})
+                        flag = "" if score["grounded"] in (True, None) else f" ungrounded={score['ungrounded']}"
+                        log(f"[{ap.name:10}] {sc['id']}#{i} {turn.seconds:5.1f}s pos={score['position']} "
+                            f"club={score.get('club_exact')} {('ERROR ' + turn.error) if turn.error else ''}{flag}")
+                    if conv is not None:
+                        conv.end(outputs={"replies": [r["text"] for r in rows[-len(sc["turns"]):]]})
     return rows
 
 

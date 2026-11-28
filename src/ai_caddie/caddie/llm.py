@@ -19,6 +19,8 @@ from typing import Any, Protocol
 
 import httpx
 
+from .tracing import traced_chat
+
 
 @dataclass
 class ToolCall:
@@ -99,6 +101,7 @@ class OllamaModel:
             self._client = httpx.Client(base_url=self.host, timeout=self.timeout_s)
         return self._client
 
+    @traced_chat
     def chat(self, system, messages, tools=None, schema=None) -> ChatResult:
         body: dict[str, Any] = {
             "model": self.model,
@@ -168,6 +171,7 @@ class AnthropicModel:
     def name(self) -> str:
         return f"anthropic:{self.model}"
 
+    @traced_chat
     def chat(self, system, messages, tools=None, schema=None) -> ChatResult:
         if self.client is None:
             import anthropic
@@ -230,7 +234,10 @@ def claude_env() -> dict[str, str]:
     """The environment for Claude Code runs: no API key, so it uses the signed-in subscription."""
     import os
 
-    return {k: v for k, v in os.environ.items() if k not in {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}}
+    from .tracing import child_env
+
+    env = {k: v for k, v in os.environ.items() if k not in {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}}
+    return env | child_env()  # tool commands it runs trace under the current span (or not at all)
 
 
 @dataclass
@@ -252,6 +259,7 @@ class ClaudeCodeModel:
     def name(self) -> str:
         return f"claude-code:{self.model or 'default'}"
 
+    @traced_chat
     def chat(self, system, messages, tools=None, schema=None) -> ChatResult:
         import subprocess
         import tempfile

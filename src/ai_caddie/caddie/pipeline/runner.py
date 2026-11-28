@@ -25,6 +25,7 @@ from ..agent.tools import CaddieContext
 from ..competition import DISTANCE_ONLY, NOTICE
 from ..grounding import allowed_numbers, club_mentions, ungrounded
 from ..llm import ChatModel, ChatResult, LLMError, parse_json
+from ..tracing import _jsonable, span
 from . import prompts
 from .facts import _bag_club, fact_sheet, gather, remember, resolve, sanity
 from .models import Decision, PipelineReply, Resolved, RoundState, ShotQuery, Stage
@@ -122,7 +123,10 @@ class CaddiePipeline:
     def _llm(self, reply: PipelineReply, stage: str, model: ChatModel, system: str, user: str,
              schema: dict[str, Any] | None = None, history: list[dict[str, Any]] | None = None) -> ChatResult:
         msgs = [*(history or []), {"role": "user", "content": user}]
-        r = model.chat(system, msgs, schema=schema)
+        with span(stage, inputs={"user": user}, tags=["llm-stage"]) as run:
+            r = model.chat(system, msgs, schema=schema)
+            if run is not None:
+                run.end(outputs={"text": r.text})
         reply.stages.append(Stage(stage, "llm", r.seconds, r.input_tokens, r.output_tokens,
                                   {"model": model.name, "prompt_chars": len(system) + len(user)}))
         return r
@@ -145,7 +149,10 @@ class CaddiePipeline:
 
     def _code(self, reply: PipelineReply, stage: str, fn: Callable[[], Any], **detail: Any) -> Any:
         t0 = time.perf_counter()
-        result = fn()
+        with span(stage, inputs=detail, tags=["code-stage"]) as run:
+            result = fn()
+            if run is not None:
+                run.end(outputs={"result": _jsonable(result)})
         reply.stages.append(Stage(stage, "code", time.perf_counter() - t0, detail=detail))
         return result
 

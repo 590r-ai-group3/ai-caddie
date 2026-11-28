@@ -6,6 +6,9 @@
     uv run python -m ai_caddie.caddie.compare --model claude-code               # Claude on your subscription
     uv run python -m ai_caddie.caddie.compare --only approach-4-left,no-hole --repeat 3
 
+    source .env && uv run python -m ai_caddie.caddie.compare --only approach-4-left,no-hole --label smoke
+                                                                  # traced in LangSmith, titled "smoke · <design> · <scenario>"
+
     uv run python -m ai_caddie.caddie.compare --rescore evals/reports/compare-....json   # after a scorer change
 
 Writes evals/reports/compare-<model>-<time>.md (summary table + every reply) and .json (full turns).
@@ -13,6 +16,7 @@ Writes evals/reports/compare-<model>-<time>.md (summary table + every reply) and
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import re
 import time
@@ -22,6 +26,7 @@ from pathlib import Path
 def main(argv: list[str] | None = None) -> None:
     from ..agent.cli import load_context
     from ..llm import make_model
+    from ..tracing import DEFAULT_PROJECT, enabled, flush
     from .harness import (
         approaches,
         load_spec,
@@ -41,13 +46,14 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--no-think", action="store_true", help="turn off a local thinking model's reasoning")
     ap.add_argument("--effort", help="Claude effort (default: medium on the API, the account default on claude-code)")
     ap.add_argument("--out", default="evals/reports")
+    ap.add_argument("--label", help="LangSmith trace title prefix and tag (tracing: LANGSMITH_TRACING=true + API key)")
+    ap.add_argument("--project", default=DEFAULT_PROJECT,
+                    help="LangSmith project for the traces")
     ap.add_argument("--rescore", metavar="JSON", help="re-score a saved run with the current scorer (no model calls)")
     args = ap.parse_args(argv)
 
     spec = load_spec(args.scenarios)
     if spec.get("weather"):  # the Claude Code single agent runs the tools as separate commands: same weather
-        import os
-
         os.environ["CADDIE_FIXED_WEATHER"] = str(Path(args.scenarios).resolve())
     if args.rescore:
         path = Path(args.rescore)
@@ -62,7 +68,11 @@ def main(argv: list[str] | None = None) -> None:
     ctx = load_context(spec.get("config", "data/caddie.yaml"))
     runs = approaches(model, [a.strip() for a in args.approaches.split(",")])
     only = [s.strip() for s in args.only.split(",")] if args.only else None
-    rows = run_comparison(ctx, spec, runs, repeat=args.repeat, only=only)
+    if enabled():
+        print(f"LangSmith tracing on: project {args.project!r}")
+    rows = run_comparison(ctx, spec, runs, repeat=args.repeat, only=only, model_name=model.name, label=args.label,
+                          project=args.project)
+    flush()
     summary = summarize(rows)
     n_sc = len({r["scenario"] for r in rows})
     meta = {"model": model.name, "when": time.strftime("%Y-%m-%d %H:%M"), "scenarios": n_sc,
