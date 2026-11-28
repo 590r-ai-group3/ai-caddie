@@ -55,7 +55,7 @@ header .sub { color: var(--muted); font-size: 12px; }
 #holes button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 main { display: grid; grid-template-columns: 1fr 400px; min-height: 0; }
 #map { min-height: 0; }
-aside { display: grid; grid-template-rows: auto 1fr; min-height: 0; border-left: 1px solid var(--line); background: var(--panel); }
+aside { display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; border-left: 1px solid var(--line); background: var(--panel); }
 #info { padding: 12px 16px; border-bottom: 1px solid var(--line); overflow-y: auto; max-height: 52vh; }
 #info h2 { font-size: 16px; margin: 0 0 4px; }
 .muted { color: var(--muted); }
@@ -70,9 +70,11 @@ table.hz td { padding: 2px 4px; border-top: 1px solid var(--line); }
 .btns { display: flex; gap: 6px; margin-top: 8px; }
 .btn { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; font-size: 12.5px; }
 .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-#chat { display: grid; grid-template-rows: auto 1fr auto; min-height: 0; }
-#chat .head { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px; font-size: 12px; color: var(--muted); }
-#chat .head .who { display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* A column, not a grid: the plan/competition row and the hidden log come and go, and the log must take the rest. */
+#chat { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+#chat .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; font-size: 12px; color: var(--muted); }
+#chat .head .who { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+#newchat { flex: none; }
 #chatname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seg { display: inline-flex; flex: none; border: 1px solid var(--line); border-radius: 7px; padding: 2px; background: var(--bg); }
 .seg button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 600; padding: 3px 10px; border-radius: 5px; cursor: pointer; }
@@ -88,7 +90,7 @@ table.hz td { padding: 2px 4px; border-top: 1px solid var(--line); }
 .rules details summary { cursor: pointer; color: var(--muted); }
 .rules details .src { margin: 6px 0; padding: 6px 8px; background: var(--panel); border-radius: 6px; white-space: pre-wrap; }
 .rules details .src b { display: block; margin-bottom: 2px; }
-#log, #rlog { overflow-y: auto; padding: 0 16px 8px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+#log, #rlog { flex: 1 1 0; overflow-y: auto; padding: 0 16px 8px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .msg { padding: 8px 10px; border-radius: 8px; max-width: 95%; overflow-wrap: anywhere; }
 .msg.user { background: var(--user); align-self: flex-end; }
 .msg.caddie { background: var(--chip); }
