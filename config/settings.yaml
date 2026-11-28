@@ -1,0 +1,15 @@
+rules:
+  edition: "2023"            # change to "2027" when you ingest the 2027 Rules
+  # Files in data/raw/ and what to extract from each.
+  # kind: rules -> Rules 1-25 + Definitions; guide -> Official Interpretations.
+  # Plain-text (.txt/.md) exports work too if PDF parsing is poor.
+  sources:
+    - { file: rules-of-golf.pdf, kind: rules }
+    - { file: official-guide.pdf, kind: guide }
+  chunk_max_chars: 2400
+  retrieval:
+    top_k: 8
+    candidates: 30           # per retriever, before fusion
+    rrf_k: 60
+    use_llm_rewrite: true    # local-model query rewrite on top of the glossary
+    context_char_budget: 24000
