@@ -21,7 +21,7 @@ uv run python -m ai_caddie.caddie.ui                  # map + chat at http://127
 uv run python -m ai_caddie.caddie.ui --phone          # also open it from a phone on the same Wi-Fi
 uv run python -m ai_caddie.caddie.agent.cli shot --hole 4 --yards-out 160 --offset -8   # one tool, JSON out
 uv run caddie rules ingest --no-index                 # once: the Rules PDF -> data/processed/ (see Setup checklist)
-uv run pytest -q                                      # 167 tests
+uv run pytest -q                                      # 170 tests
 ```
 
 In Claude Code, opened at the repo root, `/caddie what's the play on 3?` runs the caddie on a Claude subscription (no API key). Courses are set up in `data/caddie.yaml` (Cedar Hills GC, Utah, the default) and `data/caddie-augusta.yaml`. The first run downloads each course's map and elevation into `data/processed/` (gitignored), which takes under a minute.
@@ -132,6 +132,7 @@ The web UI's chat panel has a **Caddie | Rules** switch. The Rules side is the R
 - **Follow-ups.** The last three exchanges go along as `<conversation>`, and the previous question is searched too, so a reply to the official's clarifying question ("red stakes") still finds the right Rules.
 - **Read the Rule.** Each answer lists its cited Rules as chips, with the Rule text underneath (collapsed).
 - **Shot panel:** "Rules help here" opens the Rules chat with the marked ball's lie.
+- **Rules questions typed to the caddie.** The sequential caddie's intake agent has a `rules` intent; those questions skip the tools, strategist and writer and go to the same Rules official, with the hole and the ball (marked now, or from the last question on that hole). The Caddie tab shows the same cited answer card. A short follow-up the intake reads as small talk ("they're red stakes") stays with the official, and its thread is shared with the Rules tab. A Rules question doesn't move the ball in the round state. The pipeline CLI takes `--rules-model` too; with `none`, the caddie says the official is off.
 - **Competition mode leaves it on.** Rules information is public, not advice (Definition of "Advice", Rule 10.2a), and the official only sees the hole, the distance and the lie.
 - **Model:** `--rules-model auto` (default) uses `config/models.yaml` `rules_answer` when `ANTHROPIC_API_KEY` is set, otherwise Claude Code on your subscription, otherwise Ollama `qwen2.5:14b`. Also `claude-code`, `ollama:NAME`, `anthropic:NAME`, `config` or `none`.
 

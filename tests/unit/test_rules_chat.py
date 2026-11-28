@@ -172,3 +172,58 @@ def test_rule_opener_sidebar_becomes_a_heading():
     assert out[0][1].bold
     plain = [(0.1, Line(text="Rule 17 – Penalty Areas", page=9, bold=True, size=12))]
     assert merge_rule_opener(plain) == plain
+
+
+# ---- the sequential caddie hands Rules questions to the Rules official ----
+
+
+def test_pipeline_routes_rules_questions(ctx, chunks, retrieval_settings):  # noqa: F811
+    from ai_caddie.caddie.pipeline import CaddiePipeline
+
+    from .test_pipeline import Scripted, q
+
+    rules_model = FakeModel(_answer("17.1d"), _answer("17.1d"))
+    rules = RulesChat(rules_model, service=_service(chunks, retrieval_settings))
+    m = Scripted(intake=[q(intent="rules", hole="1"), q(intent="other")])
+    p = CaddiePipeline(ctx, m, rules=rules, competition=True)  # still answered in competition mode
+    water = _latlon(ctx, _inside(ctx, "1", "water"))
+    r = p.ask("what are my options?", ball=water, hole="1")
+    assert r.error is None and r.rules is not None and r.rules.lie["area"] == "penalty area"
+    assert [s.name for s in r.stages] == ["intake", "resolve", "rules official"]
+    assert r.stages[-1].detail["cited"] and r.tool_outputs == [] and r.decision is None
+    assert "You may not touch the sand" in r.text and "Rules: 17.1d" in r.text
+    assert "<situation>" in rules_model.seen[0]["messages"][0]["content"]
+    assert p.state.lat is None  # a Rules question doesn't move the ball
+
+    # a short follow-up the intake reads as "other" stays with the Rules official
+    r = p.ask("they're red stakes")
+    assert r.rules is not None and "Rules question" in m.seen[-1][1]
+    assert "<conversation>" in rules_model.seen[1]["messages"][0]["content"]
+
+
+def test_pipeline_rules_off_or_not_ingested(ctx, tmp_path, monkeypatch):  # noqa: F811
+    import ai_caddie.config as config
+    from ai_caddie.caddie.pipeline import CaddiePipeline
+
+    from .test_pipeline import Scripted, q
+
+    m = Scripted(intake=[q(intent="rules"), q(intent="rules")])
+    assert "--rules-model none" in CaddiePipeline(ctx, m).ask("can I move this rake?").text
+    monkeypatch.setattr(config, "PROCESSED_DIR", tmp_path)
+    not_ready = RulesChat(FakeModel(), service=RulesService(Settings(rules=RulesSettings(edition="x"), models={})))
+    assert "caddie rules ingest" in CaddiePipeline(ctx, m, rules=not_ready).ask("can I move this rake?").text
+
+
+def test_caddie_chat_returns_the_rules_reply(ctx, chunks, retrieval_settings):  # noqa: F811
+    from ai_caddie.caddie.ui.server import PipelineChat
+
+    from .test_pipeline import Scripted, q
+
+    chat = PipelineChat(ctx, Scripted(intake=[q(intent="rules", hole="1")]))
+    rules = RulesChat(FakeModel(_answer("17.1d")), service=_service(chunks, retrieval_settings))
+    app = App(ctx, chat, rules=rules)
+    assert chat.pipeline.rules is rules
+    water = _latlon(ctx, _inside(ctx, "1", "water"))
+    status, r = app.handle("POST", "/api/chat", {"message": "what are my options?", "hole": "1", "ball": water})
+    assert status == 200, r
+    assert r["rules"]["answer"]["citations"][0]["id"] == "17.1d" and r["rules"]["lie"]["area"] == "penalty area"

@@ -728,6 +728,7 @@ async function send(text) {
 
 // A caddie reply; with `plan`, the strategist's plan is waiting: approve it, change the club or ask for safer.
 function showReply(el, r) {
+  if (r.rules) { showRules(el, r.rules); el.querySelector(".rules").insertAdjacentHTML("afterbegin", `<div class="sit">Rules official, from the Rule book</div>`); return; }
   el.innerHTML = md(r.reply || "(no reply)");
   if (!r.plan) return;
   const opts = r.plan.clubs.map((c) => `<option${c === r.plan.club ? " selected" : ""}>${esc(c)}</option>`).join("");

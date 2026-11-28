@@ -8,6 +8,7 @@ Commands: /trace (last run's stages), /reset, /quit.
 
 --approve: the strategist's plan is shown first; answer "yes", "safer", a club ("6 iron") or "no".
 --competition: Rule 4.3 mode, distances, forecast and bag only.
+--rules-model: who answers Rules questions (auto, config, a model spec, or none); see caddie/rules_chat.py.
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--explain", action="store_true", help="print the trace after every reply")
     ap.add_argument("--approve", action="store_true", help="approve the strategist's plan before the caddie answers")
     ap.add_argument("--competition", action="store_true", help="Rule 4.3: distances, forecast and bag only")
+    ap.add_argument("--rules-model", default="auto", help="Rules official: auto, config, a model spec, or none")
     args = ap.parse_args(argv)
 
     kw = {"num_ctx": args.num_ctx, "think": False if args.no_think else None}
@@ -37,6 +39,10 @@ def main(argv: list[str] | None = None) -> None:
     ctx = load_context(args.config)
     caddie = CaddiePipeline(ctx, intake, model, split=not args.merged, approve_plan=args.approve,
                             competition=args.competition)
+    if args.rules_model != "none":
+        from ..rules_chat import make_rules_chat
+
+        caddie.rules = make_rules_chat(args.rules_model, think=kw["think"])
     print(f"Caddie ({caddie.name}, {model.name}) ready: {ctx.course.name}. /quit to stop.")
     last = None
     while True:

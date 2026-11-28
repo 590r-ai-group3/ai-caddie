@@ -172,6 +172,8 @@ class PipelineChat:
         out: dict[str, Any] = {"reply": r.text if not r.error else f"{r.text}\n\n({r.error})"}
         if r.awaiting_approval and r.decision:
             out["plan"] = {**r.decision.model_dump(), "clubs": self.pipeline.clubs}
+        if r.rules is not None:  # the Rules official answered: the UI shows its options and cited Rules
+            out["rules"] = r.rules.to_json()
         return out
 
     def ask(self, text: str, ball: dict[str, float] | None = None, hole: str | None = None) -> dict[str, Any]:
@@ -234,6 +236,8 @@ class App:
         self._loader = loader
         self.competition = False
         self.set_modes(competition=competition)
+        if self.pipeline is not None:
+            self.pipeline.rules = rules  # Rules questions typed to the caddie go to the Rules official
 
     @property
     def pipeline(self):

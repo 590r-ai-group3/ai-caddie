@@ -37,7 +37,7 @@ def resolve(q: ShotQuery, state: RoundState, ctx: CaddieContext, ball: dict[str,
     hole = (q.hole or "").strip().lstrip("#") or state.hole
     if q.intent == "club_check" and q.club and hole is None and q.position == "unknown" and not ball:
         q = q.model_copy(update={"intent": "bag"})  # "how far does my 8 iron go?" with no shot in play
-    if q.intent in {"bag", "conditions", "other"}:
+    if q.intent in {"bag", "conditions", "rules", "other"}:
         return Resolved(q.intent, hole, {})
     if hole is None:
         return Resolved(q.intent, None, {}, clarify="Which hole are you on?")
@@ -110,6 +110,7 @@ def gather(ctx: CaddieContext, r: Resolved, distances_only: bool = False) -> lis
         "hole_info": [("hole_overview", {"hole": r.hole})],
         "bag": [("bag", {})],
         "conditions": [("conditions", {"refresh": False})],
+        "rules": [],
         "other": [],
     }[r.intent]
     if r.intent == "shot_advice" and r.club:  # "160 out on 4, is it a 7?"

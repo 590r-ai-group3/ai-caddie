@@ -4,6 +4,7 @@
     split=False        two agents: intake, advisor (decides and writes in one call)
     approve_plan=True  the golfer approves (or changes) the strategist's plan before the writer runs
     competition=True   Rule 4.3: distances, forecast and bag only, no advice
+    rules=RulesChat    Rules questions (intent rules) go to the Rules official, a RAG over the Rule book
 
 Each agent sees one short prompt and nothing else: no tool definitions, no raw
 tool JSON, no chat history. What carries over between questions (hole, ball
@@ -86,15 +87,33 @@ def plan_text(d: Decision) -> str:
     return "\n".join(lines)
 
 
+def rules_text(res: Any) -> str:
+    """The Rules official's answer as plain chat text (the web UI renders the structured reply instead)."""
+    a = res.answer
+    lines = [a.get("answer") or ""]
+    for o in a.get("options") or []:
+        lines.append(f"- **{o['name']}** ({o['penalty']}): {o['procedure']}")
+    if a.get("clarifying_question"):
+        lines.append(a["clarifying_question"])
+    cited = [s["id"] for s in res.sources if s["cited"]]
+    if cited:
+        lines.append("Rules: " + ", ".join(cited))
+    return "\n".join(x for x in lines if x)
+
+
 class CaddiePipeline:
     """`approve_plan`: stop after the strategist and wait for the golfer (resume() or a short typed reply).
     It needs a structured decision, so it runs strategist + writer even when split is False.
-    `competition`: Rule 4.3 mode, distances, forecast and bag only (see ..competition)."""
+    `competition`: Rule 4.3 mode, distances, forecast and bag only (see ..competition).
+    `rules`: a rules_chat.RulesChat; Rules questions get its cited answer for the hole and the ball's lie
+    (still on in competition mode: the Rules are public information, not advice)."""
 
     def __init__(self, ctx: CaddieContext, intake: ChatModel, strategist: ChatModel | None = None,
                  writer: ChatModel | None = None, split: bool = True, approve_plan: bool = False,
-                 competition: bool = False) -> None:
+                 competition: bool = False, rules: Any = None) -> None:
         self.ctx = ctx
+        self.rules = rules
+        self.last_rules = False  # the last question went to the Rules official (for follow-ups)
         self.intake_model = intake
         self.strategist_model = strategist or intake
         self.writer_model = writer or self.strategist_model
@@ -117,6 +136,7 @@ class CaddiePipeline:
             self.ctx = ctx
         self.state = RoundState()
         self.pending = None
+        self.last_rules = False  # the Rules official's own thread is shared with the UI's Rules tab: kept
 
     # ---- stages -----------------------------------------------------------------
 
@@ -182,7 +202,8 @@ class CaddiePipeline:
         q: ShotQuery = self._structured(
             reply, "intake", self.intake_model,
             prompts.INTAKE.format(state=self.state.describe() + (" The golfer has marked their ball on the map."
-                                                                  if ball else "")),
+                                                                  if ball else "")
+                                  + (" The last question was a Rules question." if self.last_rules else "")),
             text, ShotQuery)
         q = sanity(q, text, self.state)
         reply.query = q
@@ -191,6 +212,12 @@ class CaddiePipeline:
         reply.resolved = r
         if r.clarify:
             reply.text = r.clarify
+            return
+        if r.intent == "other" and self.last_rules and self.rules is not None:
+            r.intent = "rules"  # a short follow-up to a Rules answer ("they're red stakes")
+        self.last_rules = r.intent == "rules"
+        if r.intent == "rules":
+            self._rules(reply, text, r, ball)
             return
         if r.intent == "other":
             reply.text = prompts.OTHER
@@ -226,6 +253,35 @@ class CaddiePipeline:
             system, stage = prompts.INFO.format(player=player, facts=reply.facts, rules=rules), "answer"
             model = self.strategist_model
         self._write(reply, stage, model, system, text, allowed)
+
+    def _rules(self, reply: PipelineReply, text: str, r: Resolved, ball: dict[str, float] | None) -> None:
+        """Hand a Rules question to the Rules official with the hole and the ball (marked now, or on
+        the last question on this hole). The round state stays as it was: no shot was played."""
+        if self.rules is None:
+            reply.text = prompts.RULES_OFF.format(why="the caddie was started without one (--rules-model none).")
+            return
+        status = self.rules.status()
+        if not status["ready"]:
+            reply.text = prompts.RULES_OFF.format(why=status["error"])
+            return
+        hole = r.hole or self.state.hole
+        if ball is None and hole == self.state.hole and self.state.lat is not None:
+            ball = {"lat": self.state.lat, "lon": self.state.lon}
+        from ...llm.base import LLMError as RulesLLMError
+
+        t0 = time.perf_counter()
+        with span("rules official", inputs={"question": text, "hole": hole, "ball": ball}, tags=["llm-stage"]) as run:
+            try:
+                res = self.rules.ask(text, self.ctx, hole=hole, ball=ball, competition=self.competition)
+            except RulesLLMError as err:
+                raise LLMError(str(err)) from err
+            if run is not None:
+                run.end(outputs=_jsonable(res.answer))
+        reply.stages.append(Stage("rules official", "llm", time.perf_counter() - t0,
+                                  detail={"model": res.model, "hole": hole, "lie": (res.lie or {}).get("area"),
+                                          "cited": [s["id"] for s in res.sources if s["cited"]]}))
+        reply.rules = res
+        reply.text = rules_text(res)
 
     def _decide(self, reply: PipelineReply, text: str, allowed: list[float],
                 safer_than: Decision | None = None) -> Decision:

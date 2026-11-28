@@ -17,7 +17,9 @@ Rules:
   about a specific shot).
 - "here", "where I marked", "my ball on the map" -> position map.
 - If they don't name a hole, hole is null (the current hole is assumed).
-- intent other for rules questions, small talk, or anything that isn't about this round's shots.
+- intent rules for any Rules of Golf question: relief, drops, penalties, lost or out-of-bounds balls, penalty
+  areas, bunkers, what you may touch or move. Also a follow-up to a Rules question ("they're red stakes").
+- intent other for small talk or anything that isn't about this round's shots or the Rules.
 
 Examples:
 "155 out on 12, right rough, what do I hit?" -> {{"intent": "shot_advice", "hole": "12", "position": "yards_out",
@@ -26,6 +28,8 @@ Examples:
  "yards_out": null, "offset_yards": null, "yards_delta": null, "club": "7 iron"}}
 "How far does my 6 iron go?" -> {{"intent": "bag", "hole": null, "position": "unknown", "yards_out": null,
  "offset_yards": null, "yards_delta": null, "club": "6 iron"}}
+"My ball is in the water on 4, what are my options?" -> {{"intent": "rules", "hole": "4", "position": "unknown",
+ "yards_out": null, "offset_yards": null, "yards_delta": null, "club": null}}
 "How do I play 9?" ->{{"intent": "tee_plan", "hole": "9", "position": "tee", "yards_out": null,
  "offset_yards": null, "yards_delta": null, "club": null}}
 """
@@ -91,4 +95,6 @@ RETRY = ("These numbers aren't in the facts: {numbers}. Rewrite the reply using 
          "facts (or no number).")
 
 OTHER = ("I can help with this round: club and target for a shot, how to play a hole, your yardages and the "
-         "weather. Rules questions aren't hooked up yet.")
+         "weather, and Rules of Golf questions.")
+
+RULES_OFF = "The Rules official isn't available: {why}"
