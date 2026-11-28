@@ -76,10 +76,26 @@ def _drop_invalid(ans: RulesAnswer, allowed: set[str]) -> RulesAnswer:
     return ans
 
 
+def format_history(history: list[tuple[str, str]]) -> str:
+    """Earlier questions and answers, so a follow-up ("it's a red one") makes sense."""
+    turns = "\n".join(f'<turn>\n<player>{escape(q)}</player>\n<official>{escape(a)}</official>\n</turn>'
+                      for q, a in history)
+    return f"<conversation>\n{turns}\n</conversation>"
+
+
 def answer_question(question: str, retrieval: RetrievalResult, llm: LLMClient,
-                    edition: str) -> AnswerResult:
+                    edition: str, situation: str | None = None,
+                    history: list[tuple[str, str]] | None = None) -> AnswerResult:
+    """`situation`: what the caller knows about the player's position (hole, lie from the
+    course map). `history`: earlier (question, answer) pairs from the same conversation."""
     allowed = retrieval.context_ids
-    user = f"{format_sources(retrieval.context)}\n\n<question>\n{question}\n</question>"
+    parts = [format_sources(retrieval.context)]
+    if history:
+        parts.append(format_history(history))
+    if situation:
+        parts.append(f"<situation>\n{situation}\n</situation>")
+    parts.append(f"<question>\n{question}\n</question>")
+    user = "\n\n".join(parts)
     messages = [ChatMessage(role="user", content=user)]
     system = system_prompt(edition)
     calls = [llm.chat(messages, system=system, response_model=RulesAnswer,

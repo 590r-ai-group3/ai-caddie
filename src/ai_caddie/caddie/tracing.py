@@ -114,7 +114,10 @@ def child_env() -> dict[str, str]:
         return {"LANGSMITH_TRACING": "false"}
     import json
 
-    return {PARENT_ENV: json.dumps(run.to_headers()), "LANGSMITH_PROJECT": run.session_name}
+    env = {PARENT_ENV: json.dumps(run.to_headers())}
+    if run.session_name:  # None when no project is set: the child then uses the default project too
+        env["LANGSMITH_PROJECT"] = run.session_name
+    return env
 
 
 @contextmanager
