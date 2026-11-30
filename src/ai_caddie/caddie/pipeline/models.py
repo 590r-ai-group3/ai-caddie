@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-Intent = Literal["shot_advice", "tee_plan", "club_check", "hole_info", "bag", "conditions", "other"]
+Intent = Literal["shot_advice", "tee_plan", "club_check", "hole_info", "bag", "conditions", "rules", "other"]
 PositionKind = Literal["tee", "yards_out", "same", "map", "unknown"]
 
 
@@ -17,7 +17,8 @@ class ShotQuery(BaseModel):
     intent: Intent = Field(description=(
         "shot_advice: what to hit / where to aim from a position. tee_plan: how to play a hole from the tee. "
         "club_check: the golfer asks about one specific club. hole_info: layout/yardage facts only. "
-        "bag: their clubs and distances. conditions: weather. other: anything else (rules, chit-chat)."))
+        "bag: their clubs and distances. conditions: weather. rules: a Rules of Golf question (relief, drops, "
+        "penalties, what is allowed). other: anything else (chit-chat)."))
     hole: str | None = Field(description="Hole number if the golfer names one, else null.")
     position: PositionKind = Field(description=(
         "tee: on the tee. yards_out: a distance to the pin is given. same: the same spot as the last "
@@ -97,3 +98,4 @@ class PipelineReply:
     error: str | None = None
     awaiting_approval: bool = False  # the strategist's plan is waiting for the golfer (approve_plan on)
     competition: bool = False  # answered under competition mode (distances only)
+    rules: Any = None  # rules_chat.RulesReply when the Rules official answered (intent rules)

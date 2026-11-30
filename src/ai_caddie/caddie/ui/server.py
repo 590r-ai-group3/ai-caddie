@@ -172,6 +172,8 @@ class PipelineChat:
         out: dict[str, Any] = {"reply": r.text if not r.error else f"{r.text}\n\n({r.error})"}
         if r.awaiting_approval and r.decision:
             out["plan"] = {**r.decision.model_dump(), "clubs": self.pipeline.clubs}
+        if r.rules is not None:  # the Rules official answered: the UI shows its options and cited Rules
+            out["rules"] = r.rules.to_json()
         return out
 
     def ask(self, text: str, ball: dict[str, float] | None = None, hole: str | None = None) -> dict[str, Any]:
@@ -223,9 +225,10 @@ def course_configs(data_dir: str | Path = "data") -> dict[str, dict[str, str]]:
 
 class App:
     def __init__(self, ctx: CaddieContext, chat, config_path: str | None = None, loader=None,
-                 competition: bool = False) -> None:
+                 competition: bool = False, rules=None) -> None:
         self.ctx = ctx
         self.chat = chat
+        self.rules = rules  # rules_chat.RulesChat: the Rules of Golf assistant, or None
         self.config_path = config_path
         self.geojson = course_geojson(ctx.course)
         self.edit_lock = threading.Lock()
@@ -233,6 +236,8 @@ class App:
         self._loader = loader
         self.competition = False
         self.set_modes(competition=competition)
+        if self.pipeline is not None:
+            self.pipeline.rules = rules  # Rules questions typed to the caddie go to the Rules official
 
     @property
     def pipeline(self):
@@ -269,6 +274,8 @@ class App:
                 self.contexts[config] = self._loader(config)
             self.ctx, self.config_path = self.contexts[config], config
             self.geojson = course_geojson(self.ctx.course)
+            if self.rules:
+                self.rules.reset()
             if isinstance(self.chat, (PipelineChat, LocalAgentChat)):
                 self.chat.reset(self.ctx)  # a new conversation on the new course
             elif self.chat:
@@ -306,7 +313,7 @@ class App:
                               "bearing_deg": self._bearing(h)}
                              for r, h in c.holes.items()],
                          "chat": self.chat.name if self.chat else None, "warnings": c.warnings,
-                         "modes": self.modes(),
+                         "modes": self.modes(), "rules": self.rules.status() if self.rules else None,
                          "config": self.config_path, "courses": [{"config": k, **v} for k, v in course_configs().items()]}
         if method == "GET" and path.startswith("/api/hole/"):
             status, d = self._tool("hole_overview", {"hole": path.rsplit("/", 1)[1]})
@@ -340,6 +347,8 @@ class App:
             return self._tool("aim", {"hole": str(body.get("hole")), **args})
         if method == "GET" and path == "/api/conditions":
             return self._tool("conditions", {"refresh": False})
+        if method == "POST" and path == "/api/rules":
+            return self._rules(body)
         if method == "POST" and path == "/api/chat":
             if self.chat is None:
                 return 503, {"error": "no chat backend: install Claude Code or set ANTHROPIC_API_KEY and use --chat api"}
@@ -380,6 +389,32 @@ class App:
             except Exception as err:  # noqa: BLE001 - surface any backend failure in the chat panel
                 return 502, {"error": str(err)}
         return 404, {"error": "not found"}
+
+    def _rules(self, body: dict[str, Any]) -> tuple[int, Any]:
+        """A Rules question, answered for the player's hole and lie. Stays on in competition
+        mode: the Rules are public information, not advice (Rule 10.2a)."""
+        if self.rules is None:
+            return 503, {"error": "the rules assistant is off (--rules-model none)"}
+        if body.get("reset"):
+            self.rules.reset()
+            return 200, {"ok": True}
+        text = str(body.get("message", "")).strip()
+        if len(text) < 3:
+            return 400, {"error": "ask a Rules question"}
+        if len(text) > 2000:
+            return 400, {"error": "question too long (2000 characters at most)"}
+        status = self.rules.status()
+        if not status["ready"]:
+            return 503, {"error": status["error"]}
+        from ...llm.base import LLMError as RulesLLMError
+
+        ball = body.get("ball") if isinstance(body.get("ball"), dict) else None
+        try:
+            reply = self.rules.ask(text, self.ctx, hole=str(body["hole"]) if body.get("hole") else None,
+                                   ball=ball, competition=self.competition)
+        except RulesLLMError as err:
+            return 502, {"error": str(err)}
+        return 200, reply.to_json()
 
     def _bearing(self, hole) -> float:
         """True bearing from the player's tee to the green, for turning the map so the hole runs up the screen."""
@@ -472,6 +507,9 @@ def main(argv: list[str] | None = None) -> None:
                     help="--chat pipeline: show the strategist's plan for approval before the caddie answers")
     ap.add_argument("--competition", action="store_true",
                     help="Rule 4.3 mode: distances, forecast and bag only (no plays-like, club or aim); a toggle in the UI too")
+    ap.add_argument("--rules-model", default="auto",
+                    help="the Rules of Golf assistant: auto (API key -> config/models.yaml, else Claude Code, else "
+                         "Ollama), config, claude-code, ollama:NAME, anthropic:NAME, or none")
     ap.add_argument("--fixed-weather", metavar="YAML", nargs="?", const="data/eval/caddie_compare.yaml",
                     help="use the `weather:` block of this file instead of live Open-Meteo (for demos and offline use; "
                          "default file: the comparison scenarios)")
@@ -509,10 +547,19 @@ def main(argv: list[str] | None = None) -> None:
                 if args.chat == "pipeline" else LocalAgentChat(ctx, model))
     if args.approve_plans and args.chat != "pipeline":
         ap.error("--approve-plans needs --chat pipeline")
+    rules = None
+    if args.rules_model != "none":
+        from ..rules_chat import make_rules_chat
+
+        rules = make_rules_chat(args.rules_model, think=False if args.no_think else None)
+        st = rules.status()
+        print(f"Rules: {rules.name}" + (f", {st['edition']} edition ({st['chunks']} chunks)" if st["ready"]
+                                        else f" - not ready: {st['error']}"), flush=True)
     host = "0.0.0.0" if args.phone else "127.0.0.1"
     access_key = secrets.token_urlsafe(16) if args.phone else None
     try:
-        server = ThreadingHTTPServer((host, args.port), make_handler(App(ctx, chat, args.config, competition=args.competition), access_key))
+        server = ThreadingHTTPServer((host, args.port), make_handler(App(ctx, chat, args.config, competition=args.competition,
+                                                                        rules=rules), access_key))
     except OSError as err:
         if err.errno != errno.EADDRINUSE:
             raise

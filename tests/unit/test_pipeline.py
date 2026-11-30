@@ -133,7 +133,7 @@ def test_pipeline_clarifies_without_running_tools(ctx):
     p = CaddiePipeline(ctx, m)
     r = p.ask("140 out, what do I hit?")
     assert r.text == "Which hole are you on?" and r.tool_outputs == []
-    assert "Rules questions" in p.ask("what's the drop rule?").text
+    assert "Rules of Golf questions" in p.ask("how was your weekend?").text
 
 
 def test_pipeline_bad_json_retries_once_then_reports(ctx):

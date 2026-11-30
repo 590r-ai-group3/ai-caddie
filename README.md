@@ -11,7 +11,7 @@ Two golf tools in one Python project:
 
 ## Status: what's built so far
 
-The **AI caddie** (Part 2) has a working prototype on the `caddie-prototype` branch. The **rules assistant** (Part 1) is not started. The core principle holds throughout: every yardage, elevation and wind number comes from code; the LLM picks tools, judges and explains.
+The **AI caddie** (Part 2) has a working prototype, and the **rules assistant** (Part 1, from the `rules-rag-assistant` branch) is built and wired into the caddie's web UI as a Rules official the player can ask mid-round (`caddie-rules` branch, [below](#rules-official-in-the-caddie-caddie-rules-branch)). The core principle holds throughout: every yardage, elevation and wind number comes from code; the LLM picks tools, judges and explains.
 
 **Try it**
 
@@ -20,7 +20,8 @@ uv sync
 uv run python -m ai_caddie.caddie.ui                  # map + chat at http://127.0.0.1:8765
 uv run python -m ai_caddie.caddie.ui --phone          # also open it from a phone on the same Wi-Fi
 uv run python -m ai_caddie.caddie.agent.cli shot --hole 4 --yards-out 160 --offset -8   # one tool, JSON out
-uv run --with pytest pytest -q                        # 128 tests
+uv run caddie rules ingest --no-index                 # once: the Rules PDF -> data/processed/ (see Setup checklist)
+uv run pytest -q                                      # 170 tests
 ```
 
 In Claude Code, opened at the repo root, `/caddie what's the play on 3?` runs the caddie on a Claude subscription (no API key). Courses are set up in `data/caddie.yaml` (Cedar Hills GC, Utah, the default) and `data/caddie-augusta.yaml`. The first run downloads each course's map and elevation into `data/processed/` (gitignored), which takes under a minute.
@@ -29,9 +30,9 @@ In Claude Code, opened at the repo root, `/caddie what's the play on 3?` runs th
 
 | Milestone | State |
 |---|---|
-| M0 scaffold | Partly: uv project, layout, `.gitignore`, pytest. No `caddie` console command, `.env.example` or `config/` yet. |
-| M1 LLM layer | Not started: only a direct Anthropic session (`agent/session.py`); no Ollama, router or call log. |
-| M2–M5 rules RAG | Not started. |
+| M0 scaffold | Done: uv project, `caddie` console command, `.env.example`, `config/`. |
+| M1 LLM layer | Two of them for now: the rules assistant's `ai_caddie/llm/` (router, fallback, call log) and the caddie's `caddie/llm.py` (Ollama, API, Claude Code). The caddie UI runs rules answers through the caddie's layer (`ChatModelClient`) so one `--model` style works for both. |
+| M2–M5 rules RAG | Built (see [Setup checklist](#setup-checklist)). Parsed against the real 2023 Rules PDF: all 25 Rules, 134 definitions, 0 unresolved cross-references. No Official Guide yet, so no Interpretations; the dense index and the gold-set eval haven't been run here. |
 | M6 physics | Done, in different modules from the spec (below). Coefficients live in `PlaysLikeConfig` / `StrategyConfig`, not `config/physics.yaml`; mypy not run. |
 | M7 course data | Done for 2 courses (Cedar Hills, Augusta) including overrides, doglegs and hazards; spec asks for 3. |
 | M8 conditions + player | Done, plus 1 m USGS lidar elevation (the spec planned Open-Meteo elevation, which is too coarse for golf). |
@@ -42,7 +43,7 @@ In Claude Code, opened at the repo root, `/caddie what's the play on 3?` runs th
 **Where it differs from the spec**
 
 - **Layout.** Physics is spread across `caddie/conditions/physics.py` (air density, wind at height), `caddie/plays_like.py` (plays-like and club choice) and `caddie/course/strategy.py` (dispersion and aim recommender), not a `caddie/physics/` package. Elevation is its own package, `caddie/elevation/`.
-- **Agents.** One caddie model with five tools (`hole_overview`, `shot`, `aim`, `bag`, `conditions`, in `caddie/agent/tools.py`) rather than course, conditions and player sub-agents. The tools already return typed, code-computed reports, so separate sub-agents haven't been needed yet. The rules agent would slot in as another tool.
+- **Agents.** One caddie model with five tools (`hole_overview`, `shot`, `aim`, `bag`, `conditions`, in `caddie/agent/tools.py`) rather than course, conditions and player sub-agents. The tools already return typed, code-computed reports, so separate sub-agents haven't been needed yet. The rules assistant sits beside the caddie rather than inside it (below).
 - **Interfaces.** A local web UI (stdlib server + Leaflet) and the `/caddie` Claude Code command instead of Typer + FastAPI. The UI and phone layout were listed as out of scope for v1 but were built to make testing on real holes practical.
 - **Player data.** `data/players/me.yaml` uses average 15-handicap amateur numbers (sources in the file) until real shot data exists.
 
@@ -123,7 +124,26 @@ What this shows:
 - Failures the runs found and fixed along the way (each has a test): slang "145 left" read as 145 yd left of the line, "go for it or lay up?" read as a new tee shot, a model doing "10 further back" itself and dropping the offset, the fact sheet naming two clubs, club names like "8 iron" not matching the bag's "8i" (fixed in the shared tools, so the single agent benefits too). Still open: "a little right" with no number becomes an invented offset in all three designs.
 - Not measured yet: Claude as the model (no API key on the test machine), repeated runs for variance, more courses.
 
-**Next up:** rules RAG (Part 1), on-course access (hosting or a tunnel, which also enables phone GPS), a shot log to replace the average club numbers, and the caddie eval scenarios.
+### Rules official in the caddie (`caddie-rules` branch)
+
+The web UI's chat panel has a **Caddie | Rules** switch. The Rules side is the RAG assistant (Part 1): hybrid retrieval over the Rule book, a cited answer with the player's options and penalties, and citations checked against the retrieved sources. The caddie adds the player's situation:
+
+- **Hole and lie from the map** (`caddie/rules_chat.py`). When the ball is marked, code looks up what's under it on the mapped course and names the Rules' area of the course: water → penalty area (colour unknown), bunker, putting green, another hole's green → wrong green, cart path, trees, fairway, otherwise general area (probably rough). That goes to the model as a `<situation>` block, and the lie's Rules terms are added to the search. The prompt tells the model the map is approximate and the player's words win, so "actually it's in the sand" corrects it.
+- **Follow-ups.** The last three exchanges go along as `<conversation>`, and the previous question is searched too, so a reply to the official's clarifying question ("red stakes") still finds the right Rules.
+- **Read the Rule.** Each answer lists its cited Rules as chips, with the Rule text underneath (collapsed).
+- **Shot panel:** "Rules help here" opens the Rules chat with the marked ball's lie.
+- **Rules questions typed to the caddie.** The sequential caddie's intake agent has a `rules` intent; those questions skip the tools, strategist and writer and go to the same Rules official, with the hole and the ball (marked now, or from the last question on that hole). The Caddie tab shows the same cited answer card. A short follow-up the intake reads as small talk ("they're red stakes") stays with the official, and its thread is shared with the Rules tab. A Rules question doesn't move the ball in the round state. The pipeline CLI takes `--rules-model` too; with `none`, the caddie says the official is off.
+- **Competition mode leaves it on.** Rules information is public, not advice (Definition of "Advice", Rule 10.2a), and the official only sees the hole, the distance and the lie.
+- **Model:** `--rules-model auto` (default) uses `config/models.yaml` `rules_answer` when `ANTHROPIC_API_KEY` is set, otherwise Claude Code on your subscription, otherwise Ollama `qwen2.5:14b`. Also `claude-code`, `ollama:NAME`, `anthropic:NAME`, `config` or `none`.
+
+```bash
+uv run caddie rules ingest --no-index      # needs data/raw/rules-of-golf.pdf; drop --no-index once `ollama pull nomic-embed-text` is done
+uv run python -m ai_caddie.caddie.ui --chat pipeline --merged --no-think   # Rules switch in the chat panel
+```
+
+First results (2023 Rules, BM25 only, no dense index yet): on Claude Code (Opus 5.5), "can I touch the sand in a practice swing?" with the ball marked in a bunker took 30–40 s, cited 12.2b(1)–(3) and 12.1 correctly, and warned that a ball on grass inside the bunker's edge isn't in the bunker. On local `qwen2.5:14b` a penalty-area cart-path question took 112 s and wrongly granted free relief (citing 16.2b(2)), so Claude is the default here. The gold-set eval (`caddie rules eval`) hasn't been run yet.
+
+**Next up:** the rules gold-set eval and dense index, the Official Guide for Interpretations, on-course access (hosting or a tunnel, which also enables phone GPS), a shot log to replace the average club numbers, and the caddie eval scenarios.
 
 ---
 
@@ -148,11 +168,12 @@ All LLM calls go through one interface so each task can be routed to Claude or a
 ```yaml
 # config/models.yaml
 embeddings:      { provider: ollama, model: nomic-embed-text }
-query_rewrite:   { provider: ollama, model: qwen2.5:7b-instruct }    # cheap, local
-rules_answer:    { provider: anthropic, model: claude-sonnet-5-5 }   # cited answers
+query_rewrite:   { provider: ollama, model: qwen2.5:14b }            # cheap, local
+rules_answer:    { provider: anthropic, model: claude-sonnet-5-5, effort: medium }  # cited answers
+rules_answer_local: { provider: ollama, model: qwen2.5:14b }         # `caddie rules ask --local`
 eval_judge:      { provider: anthropic, model: claude-opus-5-5 }
-caddie_strategy: { provider: anthropic, model: claude-sonnet-5-5 }   # orchestrator
-caddie_subagent: { provider: ollama, model: qwen2.5:7b-instruct }    # course/conditions/player
+caddie_strategy: { provider: anthropic, model: claude-sonnet-5-5 }   # orchestrator (Part 2)
+caddie_subagent: { provider: ollama, model: qwen2.5:14b }            # course/conditions/player (Part 2)
 fallback:        { provider: anthropic, model: claude-haiku-5-5 }    # if Ollama is down
 ```
 
@@ -187,6 +208,8 @@ ai-caddie/
 │   │   ├── index.py            # build Chroma + BM25 indexes
 │   │   ├── retrieve.py         # hybrid retrieval + rule-ID lookup + definition expansion
 │   │   ├── answer.py           # cited answer generation + citation validation
+│   │   ├── glossary.py         # golfer slang -> Rules terms
+│   │   ├── service.py          # wires indexes + models for CLI/API/evals
 │   │   └── prompts/
 │   ├── caddie/
 │   │   ├── physics/  geometry.py, wind.py, plays_like.py, dispersion.py
@@ -197,7 +220,8 @@ ai-caddie/
 │   │                 player_agent.py, rules_agent.py, strategy_agent.py
 │   ├── api/main.py
 │   └── cli.py
-├── evals/  rules_eval.py, caddie_eval.py, reports/
+├── src/ai_caddie/evals/  rules_eval.py (implemented), caddie_eval.py
+├── evals/reports/               # GITIGNORED: eval reports
 └── tests/  unit/, integration/
 ```
 
@@ -378,17 +402,29 @@ Work one milestone at a time. Each milestone ends with passing `pytest`, `ruff c
 | M10 | Strategy agent, recommender, number-grounding guardrail, CLI/API, trace | End-to-end `caddie shot` returns a recommendation with breakdown and trace |
 | M11 | Caddie eval scenarios | Scenario pass rate reported; 100% number grounding |
 
-## Setup (for humans)
-```bash
-uv sync
-cp .env.example .env            # add ANTHROPIC_API_KEY
-ollama pull nomic-embed-text
-ollama pull qwen2.5:7b-instruct
-# put the Rules of Golf + Official Guide PDFs in data/raw/
-uv run caddie rules ingest
-uv run caddie rules ask "My ball is in a penalty area next to a cart path, what are my options?"
-uv run uvicorn ai_caddie.api.main:app --reload
-```
+## Setup checklist
+
+Run `uv run caddie doctor` at any point: it checks each item below and prints the fix for anything missing.
+
+1. **Install dependencies:** `uv sync`
+2. **Claude API key:** create one at console.anthropic.com → API Keys, then `cp .env.example .env` and set `ANTHROPIC_API_KEY`. (Or run `ant auth login`.) It's used for answers (`claude-sonnet-5-5`) and the eval judge (`claude-opus-5-5`).
+3. **Ollama models:** `ollama pull nomic-embed-text` (embeddings; required). The query rewriter and `--local` answers use `qwen2.5:14b`; change these in `config/models.yaml`.
+4. **Source documents** (copyrighted, so they're kept out of git). Download them from usga.org/rules or randa.org and save them in `data/raw/` as:
+   - `rules-of-golf.pdf`: *The Rules of Golf* (full edition, with Definitions)
+   - `official-guide.pdf`: *Official Guide to the Rules of Golf* (for the Interpretations)
+
+   Other file names are fine if you update `rules.sources` in `config/settings.yaml`. Set `rules.edition` to match the edition (`2023`, or `2027` from 1 Jan 2027).
+5. **Ingest and check parsing:** `uv run caddie rules ingest`. This should report Rules 1–25 present, about 70 definitions, the interpretations, and few unresolved cross-references. Spot-check with `uv run caddie rules inspect 17.1d` and `uv run caddie rules inspect`. The parser detects headings from numbering and bold text; if a PDF layout defeats it, export the document to text or Markdown (`# Rule 17`, `## 17.1 …`, `### d …`, `**Term**` for definitions) and point `config/settings.yaml` at that file instead.
+6. **Try it:** `uv run caddie rules ask "My ball is in a penalty area next to a cart path, what are my options?" --sources`
+7. **Review the gold set:** `data/eval/rules_gold.jsonl` has 120 questions with expected rule IDs and key facts, written from the 2023 Rules. Check the expected IDs against your edition, especially sub-rule letters. Fix any that are wrong before trusting the scores.
+8. **Measure:**
+   - `uv run caddie rules eval --retrieval dense,bm25,hybrid --retrieval-only`: free, retrieval only.
+   - `uv run caddie rules eval --models rules_answer,rules_answer_local`: Claude vs. local model, judged by Claude Opus. This costs money; try `--limit 10` first.
+
+   Reports go to `evals/reports/`.
+9. **API:** `uv run caddie serve`, then `POST http://127.0.0.1:8000/rules/ask` with `{"question": "..."}` (docs at `/docs`).
+
+Tests: `uv run pytest` (unit, offline), `uv run pytest -m integration` (live Ollama/Claude).
 
 ## Out of scope for v1
 Web/mobile UI, live GPS, shot-log learning, putting/green-reading, multi-user accounts.
