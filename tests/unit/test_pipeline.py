@@ -34,7 +34,7 @@ class Scripted:
         if tools:
             return "agent"
         for key, marker in [("intake", "fill in a form"), ("strategist", "deciding the play"),
-                            ("writer", "Say the decision"), ("advisor", "Answer the question in two"),
+                            ("writer", "The decision below is made"), ("advisor", "Decide the shot and fill in"),
                             ("answer", "Answer the question in one")]:
             if marker in system:
                 return key
@@ -51,6 +51,17 @@ class Scripted:
 
     def tool_results(self, results):
         return [{"role": "tool", "content": out} for _, out, _ in results]
+
+
+def notes(summary, *keep):
+    """A writer reply: the summary and things to keep in mind."""
+    return {"summary": summary, "keep_in_mind": list(keep)}
+
+
+def advice(summary, *keep, **decision):
+    """A merged advisor reply: the decision and the card's notes in one."""
+    base = {"club": "7i", "target": "middle of the green", "play": "attack", "reasons": [], "risk": None}
+    return {**base, **decision, **notes(summary, *keep)}
 
 
 def q(**kw):
@@ -97,11 +108,17 @@ def test_pipeline_three_agents(ctx):
         intake=[q(hole="1", position="yards_out", yards_out=150, offset_yards=-10)],
         strategist=[{"club": "seven iron", "target": "centre of the green", "play": "attack",
                      "reasons": ["plays about 150"], "risk": "bunker right"}],
-        writer=["7-iron, centre of the green. It plays 150."],
+        writer=[notes("7-iron, centre of the green. It plays 150.", "Smooth tempo", "Miss left, not right")],
     )
     p = CaddiePipeline(ctx, m, split=True)
     r = p.ask("150 out on 1, 10 left")
-    assert r.error is None and r.text == "7-iron, centre of the green. It plays 150."
+    assert r.error is None and r.card == {
+        "club": "7i", "aim": "centre of the green", "play": "attack", "play_label": "attack",
+        "summary": "7-iron, centre of the green. It plays 150.", "keep_in_mind": ["Smooth tempo", "Miss left, not right"],
+        "why": ["plays about 150"], "avoid": "bunker right", "plan": False}
+    assert r.text == ("**7i** · centre of the green · attack\n7-iron, centre of the green. It plays 150.\n"
+                      "Keep in mind:\n- Smooth tempo.\n- Miss left, not right.\nWhy:\n- plays about 150.\n"
+                      "Avoid: bunker right.")
     assert [t for t, *_ in r.tool_outputs] == ["shot", "aim"]
     assert r.decision.club == "7i"  # corrected to the bag's name
     assert "Hole 1, par 4. Ball: 151 yd to the pin, 10 yd left" in r.facts and "Best target" in r.facts
@@ -117,14 +134,16 @@ def test_pipeline_three_agents(ctx):
 
 def test_pipeline_rewrites_then_falls_back_on_invented_numbers(ctx):
     m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150)] * 2,
-                 advisor=["7-iron, it plays 163.", "7-iron, plays 150.", "7-iron, plays 171.", "Still 171."])
+                 advisor=[advice("7-iron, it plays 163."), advice("7-iron, plays 150.", "Hold the finish"),
+                          advice("7-iron, plays 171.", "Carry it 171"), advice("Still 171.", "Swing easy", "Carry 171")])
     p = CaddiePipeline(ctx, m, split=False)
     r = p.ask("150 out on 1")
-    assert r.ungrounded_first_try == [163.0] and r.text == "7-iron, plays 150." and not r.fallback_used
+    assert r.ungrounded_first_try == [163.0] and not r.fallback_used
+    assert r.card["summary"] == "7-iron, plays 150." and r.card["keep_in_mind"] == ["Hold the finish"]
     rewrite = m.seen[-1]
-    assert "163" in rewrite[2][-1]["content"] and rewrite[2][0]["content"] == "150 out on 1"
-    r = p.ask("150 out on 1")
-    assert r.fallback_used and r.text.startswith("Best target")
+    assert "163" in rewrite[2][-1]["content"] and rewrite[2][-1]["content"].startswith("150 out on 1")
+    r = p.ask("150 out on 1")  # still invented after the rewrite: dropped, and code says the summary
+    assert r.fallback_used and r.card["summary"] == "7i, middle of the green." and r.card["keep_in_mind"] == ["Swing easy"]
     assert ungrounded(r.text, allowed_numbers([r.facts]), ["Driver", "7i", "PW"]) == []
 
 
@@ -145,11 +164,11 @@ def test_pipeline_bad_json_retries_once_then_reports(ctx):
 def test_pipeline_ui_hole_starts_that_hole(ctx):
     m = Scripted(intake=[q(intent="tee_plan", position="tee")],
                  strategist=[{"club": "Driver", "target": "fairway", "play": "safe", "reasons": [], "risk": None}],
-                 writer=["Driver, fairway."])
+                 writer=[notes("Driver, fairway.")])
     p = CaddiePipeline(ctx, m)
     p.state = RoundState(hole="2", yards_out=100)
     r = p.ask("what's the play?", hole="1")
-    assert r.resolved.hole == "1" and r.text == "Driver, fairway."
+    assert r.resolved.hole == "1" and r.card["summary"] == "Driver, fairway."
 
 
 def test_strict_schema_requires_everything():
@@ -249,12 +268,13 @@ def test_position_and_turn_scoring(ctx):
 def test_ui_pipeline_chat_gets_map_data(ctx):
     from ai_caddie.caddie.ui.server import App, PipelineChat
 
-    m = Scripted(intake=[q(position="map")], advisor=["7-iron, middle of the green."])
+    m = Scripted(intake=[q(position="map")], advisor=[advice("7-iron, middle of the green.", "Swing easy")])
     chat = PipelineChat(ctx, m, split=False)
     app = App(ctx, chat)
     status, r = app.handle("POST", "/api/chat", {"message": "what from here? (I'm on hole 1.)", "hole": "1",
                                                  "ball": {"lat": 40.4165, "lon": -111.752}})
-    assert status == 200 and r["reply"] == "7-iron, middle of the green."
+    assert status == 200 and r["card"]["club"] == "7i" and r["card"]["keep_in_mind"] == ["Swing easy"]
+    assert r["reply"].startswith("**7i** · middle of the green · attack\n7-iron, middle of the green.")
     intake_msg = m.seen[0][2][-1]["content"]
     assert "GPS" not in intake_msg  # the ball arrives as data, not pasted into the prompt
     assert chat.pipeline.state.hole == "1" and chat.pipeline.state.lat == 40.4165
@@ -262,10 +282,11 @@ def test_ui_pipeline_chat_gets_map_data(ctx):
     assert chat.pipeline.state.hole is None
 
 
-def test_pipeline_empty_reply_falls_back_to_facts(ctx):
-    m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150)], advisor=[""])
+def test_pipeline_empty_reply_falls_back_to_the_aim(ctx):
+    m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150)], advisor=["", ""])
     r = CaddiePipeline(ctx, m, split=False).ask("150 out on 1")
-    assert r.fallback_used and r.text.startswith("Best target")
+    assert r.fallback_used and r.error and r.card["club"] == "7i" and r.card["aim"] == "6 yd left of the pin"
+    assert r.text.startswith("**7i** · 6 yd left of the pin\n7i, 6 yd left of the pin.")
 
 
 def test_sanity_catches_intake_misreads():
@@ -333,14 +354,14 @@ PLAN = {"club": "7i", "target": "centre of the green", "play": "attack", "reason
 
 def test_plan_waits_for_approval_then_writes(ctx):
     m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150)], strategist=[PLAN],
-                 writer=["7-iron, centre of the green."])
+                 writer=[notes("7-iron, centre of the green.")])
     p = CaddiePipeline(ctx, m, split=False, approve_plan=True)  # approval brings the strategist in, even merged
     r = p.ask("150 out on 1")
     assert r.awaiting_approval and p.pending is not None
     assert r.text.startswith("Plan: **7i**, centre of the green (attack).") and "Avoid: bunker right." in r.text
     assert [s for s, *_ in m.seen] == ["intake", "strategist"]  # the writer hasn't run
     r = p.ask("yes (I'm on hole 1.)")  # a typed answer, with the hint the UI appends
-    assert not r.awaiting_approval and p.pending is None and r.text == "7-iron, centre of the green."
+    assert not r.awaiting_approval and p.pending is None and r.card["summary"] == "7-iron, centre of the green."
     assert [s.name for s in r.stages][-2:] == ["approval", "writer"] and r.stages[-2].kind == "human"
     assert p.resume("approve").text.startswith("There's no plan waiting")
 
@@ -348,7 +369,7 @@ def test_plan_waits_for_approval_then_writes(ctx):
 def test_plan_club_change_and_safer(ctx):
     m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150)],
                  strategist=[PLAN, {**PLAN, "club": "PW", "play": "lay_up", "target": "short of the bunker"}],
-                 writer=["PW short of the bunker, leaves a pitch."])
+                 writer=[notes("PW short of the bunker, leaves a pitch.")])
     p = CaddiePipeline(ctx, m, approve_plan=True)
     p.ask("150 out on 1")
     r = p.ask("play it safer")
@@ -379,7 +400,7 @@ def test_safer_from_the_tee_finds_a_real_safer_target(ctx):
     drive = {"club": "Driver", "target": "down the hole line", "play": "attack", "reasons": [], "risk": "water"}
     m = Scripted(intake=[q(hole="1", position="tee", intent="tee_plan")],
                  strategist=[drive, drive],  # the strategist ignores the request: code holds it to a change
-                 writer=["7-iron down the middle, take the water out of play."])
+                 writer=[notes("7-iron down the middle, take the water out of play.")])
     p = CaddiePipeline(ctx, m, approve_plan=True)
     p.ask("how do I play 1?")
     r = p.resume("safer")
@@ -392,7 +413,7 @@ def test_safer_from_the_tee_finds_a_real_safer_target(ctx):
     assert next(s for s in r.stages if s.name == "strategist (safer)").detail["safer_enforced"] == "Driver -> 7i"
     r = p.ask("sounds good")  # approved: the writer sees the safer plan and its facts
     assert m.seen[-1][0] == "writer" and "Safer target" in m.seen[-1][1] and '"club": "7i"' in m.seen[-1][1]
-    assert r.text == "7-iron down the middle, take the water out of play."
+    assert r.card["summary"] == "7-iron down the middle, take the water out of play." and r.card["club"] == "7i"
 
 
 def test_safer_when_the_best_target_is_already_safe(ctx):
@@ -445,15 +466,17 @@ def test_ui_modes_plan_card_and_competition_gates(ctx):
     from ai_caddie.caddie.ui.server import App, LocalAgentChat, PipelineChat
 
     m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150)], strategist=[PLAN],
-                 writer=["7-iron, centre of the green."])
+                 writer=[notes("7-iron, centre of the green.")])
     app = App(ctx, PipelineChat(ctx, m))
     assert app.modes() == {"competition": False, "approve_plan": False}
     assert app.handle("POST", "/api/modes", {"approve_plan": True}) == (200, {"competition": False, "approve_plan": True})
     status, r = app.handle("POST", "/api/chat", {"message": "150 out on 1"})
     assert status == 200 and r["plan"]["club"] == "7i" and r["plan"]["clubs"] == ["Driver", "7i", "PW"]
+    assert r["card"]["plan"] and r["card"]["keep_in_mind"] == [] and r["card"]["why"] == ["plays about 150"]
     assert app.handle("POST", "/api/chat", {"plan_action": "bogus"})[0] == 400
     status, r = app.handle("POST", "/api/chat", {"plan_action": "approve"})
-    assert status == 200 and r == {"reply": "7-iron, centre of the green."}
+    assert status == 200 and set(r) == {"reply", "card"} and not r["card"]["plan"]
+    assert r["card"]["summary"] == "7-iron, centre of the green."
 
     app.handle("POST", "/api/modes", {"competition": True})
     assert app.pipeline.competition
@@ -495,7 +518,7 @@ def test_lie_stays_with_the_ball_and_a_gap_clears_the_trees(ctx):
                          q(hole="1", position="yards_out", yards_out=120)],
                  strategist=[PLAN, PLAN, PLAN, PLAN])
     p = CaddiePipeline(ctx, m)
-    m.replies["writer"] = ["a"] * 4
+    m.replies["writer"] = [notes("a")] * 4
     r = p.ask("150 out on 1, stuck behind a tree")
     assert r.lie.clubs == ["7i"] and "low punch" in r.facts
     r = p.ask("is it a 7 iron?")  # same spot: still behind the tree

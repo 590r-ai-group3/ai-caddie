@@ -53,9 +53,17 @@ header .sub { color: var(--muted); font-size: 12px; }
 #holes button { min-width: 32px; padding: 4px 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
   border-radius: 6px; cursor: pointer; font: inherit; font-size: 13px; }
 #holes button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-main { display: grid; grid-template-columns: 1fr 400px; min-height: 0; }
+/* --side-w: the panel width the golfer dragged to; CSS still keeps 320px of map however narrow the window. */
+main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, var(--side-w, 400px), max(320px, 100vw - 320px)); min-height: 0; }
 #map { min-height: 0; }
-aside { display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; border-left: 1px solid var(--line); background: var(--panel); }
+aside { position: relative; display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; border-left: 1px solid var(--line); background: var(--panel); }
+/* Desktop: drag the panel's left edge to make it wider or narrower (arrow keys when focused, double-click resets). */
+#resizer { position: absolute; top: 0; bottom: 0; left: -4px; width: 8px; z-index: 1001; cursor: col-resize; touch-action: none; }
+#resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background .15s; }
+#resizer:hover::after, #resizer:focus-visible::after, body.resizing #resizer::after { background: var(--accent); }
+#resizer:focus-visible { outline: none; }
+body.resizing { cursor: col-resize; user-select: none; }
+body.resizing #map { pointer-events: none; }
 #info { padding: 12px 16px; border-bottom: 1px solid var(--line); overflow-y: auto; max-height: 52vh; }
 #info h2 { font-size: 16px; margin: 0 0 4px; }
 .muted { color: var(--muted); }
@@ -109,6 +117,26 @@ textarea { flex: 1; resize: none; height: 40px; border: 1px solid var(--line); b
 .modes[hidden] { display: none; }
 .comp { display: inline-block; background: var(--warn); color: #000; border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 650; vertical-align: 2px; }
 .plan { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+/* The shot card: club and aim at a glance, then what to keep in mind, why, and what to avoid. */
+.msg.caddie:has(.card) { width: 95%; }
+.card { display: grid; gap: 6px; }
+.card .pre { margin: 0; }
+.card .tag { justify-self: start; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--warn); }
+.card .top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.card .clubname { font-size: 22px; font-weight: 750; line-height: 1.1; color: var(--accent); }
+.card .play { font-size: 11.5px; font-weight: 650; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; color: var(--muted); }
+.card .play.attack { color: var(--accent); }
+.card .play.lay_up { color: var(--warn); }
+.card .aim { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: baseline; font-size: 15px; font-weight: 600; }
+.card .lbl { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.card .say { margin: 0; color: var(--muted); }
+.card .sec { background: var(--panel); border-radius: 6px; padding: 6px 10px; }
+.card .sec ul { margin: 2px 0 0; padding-left: 18px; }
+.card .sec li { margin: 1px 0; }
+.card .sec.keep li::marker { color: var(--accent); }
+.card .avoid { color: var(--bad); font-size: 13px; }
+.card .avoid b { font-weight: 650; }
+.card .foot { font-size: 12px; }
 .plan select { font: inherit; font-size: 12.5px; border: 1px solid var(--line); border-radius: 6px; padding: 4px; background: var(--panel); color: var(--ink); }
 .tabs { display: none; }
 .badge { display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; background: var(--accent); vertical-align: 2px; }
@@ -126,6 +154,7 @@ textarea { flex: 1; resize: none; height: 40px; border: 1px solid var(--line); b
   #holes button { min-width: 40px; min-height: 38px; flex: none; scroll-snap-align: center; font-size: 15px; }
   main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
   aside, #info, #chat { min-width: 0; }
+  #resizer { display: none; }
   aside { grid-template-rows: auto minmax(0, 1fr); height: 44dvh; border-left: 0; border-top: 1px solid var(--line);
     border-radius: 14px 14px 0 0; margin-top: -14px; position: relative; z-index: 1001; box-shadow: 0 -4px 16px rgba(0,0,0,.18); transition: height .2s; }
   aside.tall { height: 82dvh; }
@@ -163,6 +192,7 @@ textarea { flex: 1; resize: none; height: 40px; border: 1px solid var(--line); b
 <main>
   <div id="map"></div>
   <aside data-tab="info">
+    <div id="resizer" role="separator" aria-orientation="vertical" aria-label="Resize panel" tabindex="0" title="Drag to resize (double-click to reset)"></div>
     <nav class="tabs" role="tablist">
       <button role="tab" data-tab="info" class="on" aria-selected="true">Shot</button>
       <button role="tab" data-tab="chat" aria-selected="false">Caddie</button>
@@ -388,6 +418,54 @@ document.querySelector("aside").addEventListener("transitionend", (e) => {
   map.invalidateSize();
   if (state.hole && !state.ball) fitHole(state.hole);
 });
+
+// ---- desktop: drag the panel's left edge to resize it (remembered between visits) ----
+const SIDE_DEFAULT = 400, SIDE_MIN = 320;
+const sideMax = () => Math.max(SIDE_MIN, Math.min(window.innerWidth - 320, window.innerWidth * 0.75));  // keep some map
+let sideWant = Number(localStorage.getItem("caddie.sideWidth")) || SIDE_DEFAULT;  // the golfer's choice
+let sideW = sideWant;  // what fits this window (a narrow window squeezes it; a wider one gives it back)
+let sideFrame = 0;
+function setSide(w, save = true) {
+  sideWant = Math.max(SIDE_MIN, Math.min(sideMax(), w));
+  fitSide();
+  if (save) localStorage.setItem("caddie.sideWidth", String(sideW));
+}
+function fitSide() {
+  sideW = Math.round(Math.min(sideMax(), Math.max(SIDE_MIN, sideWant)));
+  document.querySelector("main").style.setProperty("--side-w", sideW + "px");
+  const r = $("#resizer");
+  r.setAttribute("aria-valuenow", String(sideW));
+  r.setAttribute("aria-valuemin", String(SIDE_MIN));
+  r.setAttribute("aria-valuemax", String(Math.round(sideMax())));
+  cancelAnimationFrame(sideFrame);
+  sideFrame = requestAnimationFrame(() => map.invalidateSize());
+}
+fitSide();
+$("#resizer").addEventListener("pointerdown", (e) => {
+  if (narrow.matches || e.button !== 0) return;
+  e.preventDefault();
+  const r = e.currentTarget;
+  r.setPointerCapture(e.pointerId);
+  document.body.classList.add("resizing");
+  const move = (ev) => setSide(window.innerWidth - ev.clientX, false);
+  const up = () => {
+    r.removeEventListener("pointermove", move);
+    document.body.classList.remove("resizing");
+    setSide(sideW);
+  };
+  r.addEventListener("pointermove", move);
+  r.addEventListener("pointerup", up, { once: true });
+  r.addEventListener("pointercancel", up, { once: true });
+});
+$("#resizer").addEventListener("keydown", (e) => {
+  const step = e.shiftKey ? 80 : 20;
+  const to = { ArrowLeft: sideW + step, ArrowRight: sideW - step, Home: SIDE_MIN, End: sideMax() }[e.key];
+  if (to === undefined) return;
+  e.preventDefault();
+  setSide(to);
+});
+$("#resizer").addEventListener("dblclick", () => setSide(SIDE_DEFAULT));
+window.addEventListener("resize", () => { if (!narrow.matches) fitSide(); });
 
 // ---- tracing trees / OB / water / bunkers the map is missing ----
 const draw = { kind: null, pts: [], layer: L.layerGroup().addTo(map) };
@@ -728,10 +806,30 @@ async function send(text) {
   } finally { busy = false; $("#log").scrollTop = $("#log").scrollHeight; }
 }
 
+// The shot at a glance: club and play, the aim, the caddie's line, then keep in mind / why / avoid.
+// `pre`: anything the caddie said before the plan ("I couldn't find a safer play.").
+function cardHtml(c, pre = "", error = null) {
+  const list = (cls, title, items) => items.length
+    ? `<div class="sec ${cls}"><div class="lbl">${title}</div><ul>${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
+  return `<div class="card">
+    ${pre ? `<p class="pre">${esc(pre)}</p>` : ""}
+    ${c.plan ? `<span class="tag">Plan · waiting for your OK</span>` : ""}
+    <div class="top"><span class="clubname">${esc(c.club)}</span>${c.play_label ? `<span class="play ${esc(c.play)}">${esc(c.play_label)}</span>` : ""}</div>
+    <div class="aim"><span class="lbl">Aim</span><span>${esc(c.aim)}</span></div>
+    ${c.summary ? `<p class="say">${esc(c.summary)}</p>` : ""}
+    ${list("keep", "Keep in mind", c.keep_in_mind)}
+    ${list("why", "Why", c.why)}
+    ${c.avoid ? `<div class="avoid"><b>Avoid:</b> ${esc(c.avoid)}</div>` : ""}
+    ${error ? `<div class="foot muted">The caddie's own words didn't come through, so this is the plan as worked out.</div>` : ""}
+  </div>`;
+}
+
 // A caddie reply; with `plan`, the strategist's plan is waiting: approve it, change the club or ask for safer.
 function showReply(el, r) {
   if (r.rules) { showRules(el, r.rules); el.querySelector(".rules").insertAdjacentHTML("afterbegin", `<div class="sit">Rules official, from the Rule book</div>`); return; }
-  el.innerHTML = md(r.reply || "(no reply)");
+  el.innerHTML = r.card
+    ? cardHtml(r.card, r.card.plan ? (r.reply || "").split(/Plan: \*\*/)[0].trim() : "", r.error)
+    : md(r.reply || "(no reply)");
   if (!r.plan) return;
   const opts = r.plan.clubs.map((c) => `<option${c === r.plan.club ? " selected" : ""}>${esc(c)}</option>`).join("");
   el.insertAdjacentHTML("beforeend", `<div class="plan">

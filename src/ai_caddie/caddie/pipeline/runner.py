@@ -42,7 +42,16 @@ from .facts import (
     resolve,
     sanity,
 )
-from .models import Decision, PipelineReply, Resolved, RoundState, ShotQuery, Stage
+from .models import (
+    Advice,
+    Decision,
+    PipelineReply,
+    Resolved,
+    RoundState,
+    ShotNotes,
+    ShotQuery,
+    Stage,
+)
 
 DECIDES = {"shot_advice", "tee_plan", "club_check"}  # intents that get a strategist decision
 
@@ -123,6 +132,35 @@ def plan_text(d: Decision) -> str:
     if d.risk:
         lines.append(f"Avoid: {d.risk.rstrip('.')}.")
     lines.append("Approve it, pick another club, or ask for a safer play.")
+    return "\n".join(lines)
+
+
+_PLAY = {"attack": "attack", "safe": "play safe", "lay_up": "lay up", "info": ""}
+
+
+def shot_card(d: Decision, notes: ShotNotes | None = None, plan: bool = False) -> dict[str, Any]:
+    """The shot at a glance, for the UI: club and aim up top, then what to keep in mind, why, and what to avoid.
+    `plan`: the strategist's plan, waiting for the golfer (no notes yet)."""
+    def clean(x: str) -> str:
+        return x.strip().rstrip(".")
+
+    return {"club": d.club, "aim": clean(d.target), "play": d.play, "play_label": _PLAY[d.play],
+            "summary": notes.summary.strip() if notes and notes.summary.strip() else None,
+            "keep_in_mind": [clean(x) for x in (notes.keep_in_mind if notes else []) if x.strip()],
+            "why": [clean(x) for x in d.reasons if x.strip()], "avoid": clean(d.risk) if d.risk else None,
+            "plan": plan}
+
+
+def card_text(c: dict[str, Any]) -> str:
+    """The card as plain markdown (the CLI, logs and any client that doesn't draw cards)."""
+    lines = [f"**{c['club']}** · {c['aim']}" + (f" · {c['play_label']}" if c["play_label"] else "")]
+    if c["summary"]:
+        lines.append(c["summary"])
+    for title, key in (("Keep in mind", "keep_in_mind"), ("Why", "why")):
+        if c[key]:
+            lines += [f"{title}:", *(f"- {x}." for x in c[key])]
+    if c["avoid"]:
+        lines.append(f"Avoid: {c['avoid']}.")
     return "\n".join(lines)
 
 
@@ -287,12 +325,14 @@ class CaddiePipeline:
                 self.pending = _Pending(reply, text, allowed, time.perf_counter(), reply.facts,
                                         aim=found[1] if found else None, ctx=ctx)
                 reply.awaiting_approval = True
-                reply.text = plan_text(reply.decision)
+                self._show_plan(reply, plan_text(reply.decision))
                 return
-            system, stage, model = self._writer_system(reply), "writer", self.writer_model
+            self._write_card(reply, "writer", self.writer_model, self._writer_system(reply), text, allowed)
+            return
         elif r.intent in DECIDES:
-            system, stage = prompts.ADVISOR.format(player=player, facts=reply.facts), "advisor"
-            model = self.strategist_model
+            system = prompts.ADVISOR.format(player=player, facts=reply.facts)
+            self._write_card(reply, "advisor", self.strategist_model, system, text, allowed, decide=True)
+            return
         else:
             rules = prompts.COMPETITION_RULES if self.competition else ""
             system, stage = prompts.INFO.format(player=player, facts=reply.facts, rules=rules), "answer"
@@ -339,6 +379,12 @@ class CaddiePipeline:
             how = prompts.SAFER_FOUND if "\nSafer target:" in reply.facts else prompts.SAFER_NONE
             system += prompts.SAFER.format(plan=safer_than.model_dump_json(), how=how)
         d: Decision = self._structured(reply, stage, self.strategist_model, system, text, Decision)
+        return self._checked(reply, d, allowed, safer_than)
+
+    def _checked(self, reply: PipelineReply, d: Decision, allowed: list[float],
+                 safer_than: Decision | None = None) -> Decision:
+        """Code checks on a decision (the last stage's): a club from the bag that gets out of the lie, and no
+        reason or risk with an invented number. Sets reply.decision."""
         detail = reply.stages[-1].detail
         clubs = self.clubs
         if fixed := self._check_decision(d, clubs, reply):
@@ -370,6 +416,50 @@ class CaddiePipeline:
     def _writer_system(self, reply: PipelineReply, note: str = "") -> str:
         return prompts.WRITER.format(player=self.ctx.player.name, facts=reply.facts,
                                      decision=reply.decision.model_dump_json(indent=1), note=note)
+
+    def _show_plan(self, reply: PipelineReply, text: str) -> None:
+        reply.text, reply.card = text, shot_card(reply.decision, plan=True)
+
+    def _write_card(self, reply: PipelineReply, stage: str, model: ChatModel, system: str, text: str,
+                    allowed: list[float], decide: bool = False) -> None:
+        """5. The talking agent fills in the card (summary, things to keep in mind; with `decide`, the decision
+        too), then code: every number must come from the facts. One rewrite; then anything still ungrounded
+        is dropped, and a summary built in code stands in. Without `decide`, a failed call falls back to the
+        decision's own card (with `decide`, the aim search's target)."""
+        clubs = self.clubs
+        out_type = Advice if decide else ShotNotes
+
+        def call(user: str, name: str) -> Any:
+            o = self._structured(reply, name, model, system, user, out_type)
+            if decide:
+                self._checked(reply, Decision(**o.model_dump(include=set(Decision.model_fields))), allowed)
+            return o
+
+        try:
+            o = call(text, stage)
+            bad = [n for x in [o.summary, *o.keep_in_mind] for n in ungrounded(x, allowed, clubs)]
+            reply.ungrounded_first_try = bad
+            if bad:
+                o = call(f"{text}\n\n" + prompts.RETRY.format(numbers=", ".join(f"{b:g}" for b in bad)),
+                         stage + " (rewrite)")
+        except (LLMError, ValidationError) as err:
+            found = _aim_output(reply)
+            if decide and found:  # the aim search's target, said by code
+                reply.decision = Decision(club=aim_club(found[1]), target=aim_where(found[1]), play="info",
+                                          reasons=[], risk=None)
+            elif reply.decision is None:
+                raise
+            reply.error, o = f"{type(err).__name__}: {str(err)[:300]}", None
+        d = reply.decision
+        notes = ShotNotes(summary="", keep_in_mind=[])
+        if o is not None:
+            keep = [x for x in o.keep_in_mind if x.strip() and not ungrounded(x, allowed, clubs)][:3]
+            notes = ShotNotes(summary=o.summary if not ungrounded(o.summary, allowed, clubs) else "", keep_in_mind=keep)
+        if not notes.summary.strip():
+            notes.summary = f"{d.club}, {d.target.strip().rstrip('.')}."
+            reply.fallback_used = True
+        reply.card = shot_card(d, notes)
+        reply.text = card_text(reply.card)
 
     def _write(self, reply: PipelineReply, stage: str, model: ChatModel, system: str, text: str,
                allowed: list[float]) -> None:
@@ -446,17 +536,14 @@ class CaddiePipeline:
         if action == "club":
             name = _bag_club(self.ctx, club or "")
             if name is None:
-                reply.text = f"I don't see a {club} in your bag ({', '.join(self.clubs)}). " + plan_text(d)
+                self._show_plan(reply, f"I don't see a {club} in your bag ({', '.join(self.clubs)}). " + plan_text(d))
                 return reply
             if name != d.club:
                 d.club, d.reasons = name, []  # the strategist's reasons argued for its own club
                 note = prompts.GOLFER_CLUB.format(club=name)
         self.pending, reply.awaiting_approval = None, False
-        try:
-            self._write(reply, "writer", self.writer_model, self._writer_system(reply, note), p.text, p.allowed)
-        except LLMError as err:
-            reply.error = f"{type(err).__name__}: {str(err)[:300]}"
-            reply.text, reply.fallback_used = plan_text(d).rsplit("\n", 1)[0], True  # the plan itself, approved
+        # a failed writer falls back to the approved plan's own card (in _write_card)
+        self._write_card(reply, "writer", self.writer_model, self._writer_system(reply, note), p.text, p.allowed)
         return reply
 
     def _safer_aim(self, reply: PipelineReply, p: _Pending) -> tuple[float, dict[str, Any]] | None:
@@ -492,7 +579,7 @@ class CaddiePipeline:
             reply.error = f"{type(err).__name__}: {str(err)[:300]}"
             if not found:
                 reply.decision = d
-                reply.text = "I couldn't find a safer play. " + plan_text(d)
+                self._show_plan(reply, "I couldn't find a safer play. " + plan_text(d))
                 return reply
             new = None
         p.since = time.perf_counter()
@@ -503,9 +590,10 @@ class CaddiePipeline:
                 reply.stages[-1].detail["safer_enforced"] = f"{new.club} -> {aim_club(p.aim)}"
             new = reply.decision = self._safer_decision(reply, p, d)
         if not found and new.club == d.club and new.play == d.play:
-            reply.text = "That's already the lowest-risk line I can find, so I'd still play it this way. " + plan_text(new)
+            self._show_plan(reply, "That's already the lowest-risk line I can find, so I'd still play it this way. "
+                            + plan_text(new))
         else:
-            reply.text = plan_text(new)
+            self._show_plan(reply, plan_text(new))
         return reply
 
     def _safer_decision(self, reply: PipelineReply, p: _Pending, d: Decision) -> Decision:

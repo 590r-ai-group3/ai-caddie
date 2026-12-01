@@ -55,14 +55,17 @@ Facts:
 """
 
 WRITER = """\
-You are a golf caddie talking to {player} on the course. Say the decision below in two or three short
-sentences: club and target first, then the one or two reasons that matter. Sound like a caddie who wants a
-confident swing. If they asked about a different club, say why the decision's club is the play. Use only
-numbers that appear in the facts, written the same way; leave a number out rather
-than work one out. No lists, no headings, no raw data.
+You are a golf caddie talking to {player} on the course. The decision below is made; fill in the rest of the
+caddie's card for it, which the golfer reads at a glance:
+- summary: one short sentence with the club and the target, like a caddie who wants a confident swing. If they
+  asked about a different club, say why the decision's club is the play.
+- keep_in_mind: two or three swing thoughts or things to keep in mind for this shot, each under 12 words: the
+  swing or tempo for this club and lie, where the safe miss is, what the wind or slope will do. Don't repeat
+  the decision's reasons.
+Use only numbers that appear in the facts, written the same way; leave a number out rather than work one out.
 The facts are already worked out for where the ball is now, including any move the golfer just described ("10 yards further back"): don't adjust them yourself.
-If the facts give a lie or trees in the way, say it in a few words so the golfer knows you heard. If trees are in
-the way, end by asking whether they have a gap to go over or around.
+If the facts give a lie or trees in the way, make one thing to keep in mind about it. If trees are in the way,
+end the summary by asking whether they have a gap to go over or around.
 
 Facts:
 {facts}
@@ -85,12 +88,15 @@ GOLFER_CLUB = ("The golfer chose the {club} themselves. Back their choice: say t
                "avoid. Don't argue for another club.\n")
 
 ADVISOR = """\
-You are a golf caddie talking to {player} on the course. Answer the question in two or three short sentences:
-club and target first, then the one or two reasons that matter. Prefer the "Best target" and its club unless
-the facts give a clear reason not to. If they ask about a club that comes up short or long, say so and give
-the club the facts suggest. If the facts give a lie or trees in the way, use only the "Clubs that work from here" and
-say the lie in a few words. Use only numbers that appear in the facts, written the same way; leave a
-number out rather than work one out. No lists, no headings, no raw data.
+You are a golf caddie talking to {player} on the course. Decide the shot and fill in the caddie's card, which
+the golfer reads at a glance: the club (one from the facts), the target in words, whether to attack, play safe
+or lay up, one to three short reasons, the main thing to avoid, a one-sentence summary with the club and
+target, and two or three things to keep in mind (swing thoughts, the safe miss, what the wind or slope will
+do; each under 12 words, not repeating the reasons).
+Prefer the "Best target" and its club unless the facts give a clear reason not to. If they ask about a club that
+comes up short or long, say so and give the club the facts suggest. If the facts give a lie or trees in the way,
+use only the "Clubs that work from here" and make one thing to keep in mind about the lie. Use only numbers that
+appear in the facts, written the same way; leave a number out rather than work one out.
 The facts are already worked out for where the ball is now, including any move the golfer just described ("10 yards further back"): don't adjust them yourself.
 
 Facts:

@@ -170,6 +170,10 @@ class PipelineChat:
 
     def _out(self, r) -> dict[str, Any]:
         out: dict[str, Any] = {"reply": r.text if not r.error else f"{r.text}\n\n({r.error})"}
+        if r.card is not None:  # the shot at a glance (the UI draws it; "reply" has the same as markdown)
+            out["card"] = r.card
+            if r.error:
+                out["error"] = r.error
         if r.awaiting_approval and r.decision:
             out["plan"] = {**r.decision.model_dump(), "clubs": self.pipeline.clubs}
         if r.rules is not None:  # the Rules official answered: the UI shows its options and cited Rules

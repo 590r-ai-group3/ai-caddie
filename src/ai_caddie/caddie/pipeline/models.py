@@ -48,6 +48,24 @@ class Decision(BaseModel):
     risk: str | None = Field(description="The main thing to avoid, or null.")
 
 
+class ShotNotes(BaseModel):
+    """The writer's part of the caddie's card: the decision is already made, this is how to say and play it."""
+
+    summary: str = Field(description="One short sentence a caddie would say: the club and the target.")
+    keep_in_mind: list[str] = Field(description=(
+        "Two or three short swing thoughts or things to keep in mind for this shot, each under 12 words "
+        "(tempo, ball position, the lie, where the safe miss is, what the wind will do)."))
+
+
+class Advice(Decision):
+    """The advisor's call when one agent decides and writes (merged pipeline)."""
+
+    summary: str = Field(description="One short sentence a caddie would say: the club and the target.")
+    keep_in_mind: list[str] = Field(description=(
+        "Two or three short swing thoughts or things to keep in mind for this shot, each under 12 words "
+        "(tempo, ball position, the lie, where the safe miss is, what the wind will do)."))
+
+
 @dataclass
 class RoundState:
     """What the pipeline remembers between questions, in code rather than in the chat history."""
@@ -114,3 +132,4 @@ class PipelineReply:
     competition: bool = False  # answered under competition mode (distances only)
     rules: Any = None  # rules_chat.RulesReply when the Rules official answered (intent rules)
     lie: Any = None  # lie.LieBag: the bag for this shot when the lie or trees cut it down
+    card: dict[str, Any] | None = None  # the shot at a glance: club, aim, play, keep in mind, why, avoid
