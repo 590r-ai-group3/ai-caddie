@@ -63,3 +63,9 @@ def chunks(nodes) -> list[Chunk]:
 @pytest.fixture
 def retrieval_settings() -> RetrievalSettings:
     return RetrievalSettings(top_k=4, candidates=10, use_llm_rewrite=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_langsmith(monkeypatch):
+    """Tests never send traces, even after `source .env`."""
+    monkeypatch.setenv("LANGSMITH_TRACING", "false")

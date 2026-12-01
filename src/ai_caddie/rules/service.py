@@ -47,7 +47,16 @@ class RulesService:
         return self.router.for_task("rules_answer", override)
 
     def ask(self, question: str, mode: Mode = "hybrid", model: ModelSpec | None = None,
-            llm: LLMClient | None = None) -> AnswerResult:
-        retrieval = self.retrieve(question, mode)
+            llm: LLMClient | None = None, situation: str | None = None,
+            search_hint: str | None = None,
+            history: list[tuple[str, str]] | None = None) -> AnswerResult:
+        """`search_hint`: Rules terms for the player's lie (e.g. "ball in a bunker"), added
+        to the search, not to the question. With `history`, the previous question is searched
+        too, so a short follow-up ("yes, red stakes") still finds the right Rules."""
+        search = " ".join(x for x in (history[-1][0] if history else None, question,
+                                      search_hint) if x)
+        retrieval = self.retrieve(search, mode)
+        retrieval.query = question
         return answer_question(question, retrieval, llm or self.answer_client(model),
-                               self.settings.rules.edition)
+                               self.settings.rules.edition, situation=situation,
+                               history=history)

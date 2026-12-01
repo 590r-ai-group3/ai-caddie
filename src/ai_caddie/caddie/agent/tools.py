@@ -29,10 +29,11 @@ from ..course.queries import (
     point_yards_out,
     tee_position,
 )
-from ..course.strategy import AimWind, best_aim
+from ..course.strategy import AimWind, StrategyConfig, best_aim
 from ..elevation import ElevationService, ElevationUnavailable
 from ..player import PlayerProfile
 from ..plays_like import PlaysLikeConfig, club_launch
+from ..tracing import span
 
 WEATHER_MAX_AGE_S = 30 * 60
 WEATHER_STALE_OK_S = 3 * 60 * 60  # if a refresh fails, keep using a reading up to this old
@@ -222,7 +223,10 @@ def shot(ctx: CaddieContext, hole: str, yards_out=None, offset_yards=None, lat=N
     }
 
 
-def aim(ctx: CaddieContext, hole: str, yards_out=None, offset_yards=None, lat=None, lon=None) -> dict[str, Any]:
+def aim(ctx: CaddieContext, hole: str, yards_out=None, offset_yards=None, lat=None, lon=None,
+        miss_weight: float = 1.0) -> dict[str, Any]:
+    """`miss_weight` > 1: a cautious target (see StrategyConfig.miss_weight); the sequential caddie's
+    "play safer" uses it. Not in the agent's tool schema."""
     h = _hole(ctx, hole)
     ball, how = _position(ctx, h, {"yards_out": yards_out, "offset_yards": offset_yards, "lat": lat, "lon": lon})
     start = ball if ball is not None else tee_position(h, ctx.player.tee_set)
@@ -238,7 +242,8 @@ def aim(ctx: CaddieContext, hole: str, yards_out=None, offset_yards=None, lat=No
         launches = {c.name: cl[0] for c in ctx.player.clubs if (cl := club_launch(c, ref)) is not None}
     wind = AimWind(from_deg=w.wind_from_deg, speed_10m_ms=w.speed_10m_ms, alpha=w.alpha,
                    density_kg_m3=to_pin.conditions.air.density_kg_m3, launches=launches)
-    a = best_aim(ctx.course, h, ctx.player, start, distance_scale=scale, approach_club=approach, wind=wind)
+    a = best_aim(ctx.course, h, ctx.player, start, distance_scale=scale, approach_club=approach, wind=wind,
+                 config=StrategyConfig(miss_weight=miss_weight))
     target = Point(*ctx.course.projector.to_local(a.aim_lat, a.aim_lon))
     extra: list[str] = []
     if a.mode == "approach":
@@ -296,6 +301,14 @@ _HANDLERS: dict[str, Callable[..., dict[str, Any]]] = {
 
 def run_tool(ctx: CaddieContext, name: str, args: dict[str, Any]) -> tuple[str, bool]:
     """Execute a tool call. Returns (JSON text, is_error). Bad input comes back as an error the model can read."""
+    with span(name, "tool", inputs=args) as run:
+        out, is_error = _run_tool(ctx, name, args)
+        if run is not None:
+            run.end(outputs={"output": out, "is_error": is_error}, error=out if is_error else None)
+        return out, is_error
+
+
+def _run_tool(ctx: CaddieContext, name: str, args: dict[str, Any]) -> tuple[str, bool]:
     fn = _HANDLERS.get(name)
     if fn is None:
         return json.dumps({"error": f"unknown tool {name!r}"}), True

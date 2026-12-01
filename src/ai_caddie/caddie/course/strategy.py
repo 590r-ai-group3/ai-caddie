@@ -58,6 +58,10 @@ class StrategyConfig(BaseModel):
     trees: float = 0.60
     water: float = 1.30  # penalty stroke plus the drop
     out_of_bounds: float = 2.00  # stroke and distance
+    # Multiplies every miss cost (rough, bunker, trees, water, out of bounds) against the distance
+    # costs. 1 is the plain stroke-average target; above 1 is a cautious golfer's target (the "play
+    # safer" plan): the ball kept in play, often a club less or a wider line, at some cost in distance.
+    miss_weight: float = 1.0
     putt_per_yd: float = 0.008  # on the green: farther from the pin costs more putts
     remaining_per_yd: float = 0.006  # tee/lay-up: each yard still to go
     # Crosswind drift as % of shot distance per mph of crosswind (averaged up to the club's apex).
@@ -166,7 +170,8 @@ def _cost(kinds: np.ndarray, x: np.ndarray, y: np.ndarray, pin: Point, cfg: Stra
     base = np.select(
         [kinds == "green", kinds == "fairway", kinds == "rough", kinds == "bunker", kinds == "trees",
          kinds == "water", kinds == "out_of_bounds"],
-        [0.0, 0.0 if not approach else cfg.rough * 0.8, cfg.rough, cfg.bunker, cfg.trees, cfg.water, cfg.out_of_bounds],
+        [cfg.miss_weight * c for c in (0.0, 0.0 if not approach else cfg.rough * 0.8, cfg.rough, cfg.bunker,
+                                       cfg.trees, cfg.water, cfg.out_of_bounds)],
     )
     per_yd = cfg.putt_per_yd if approach else cfg.remaining_per_yd
     return base + per_yd * to_pin_yd

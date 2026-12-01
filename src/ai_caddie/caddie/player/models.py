@@ -6,6 +6,7 @@ here is a default "typical golfer" number.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import yaml
@@ -97,6 +98,12 @@ class PlayerProfile(BaseModel):
         key = club_key(name)
         for c in self.clubs:
             if c.key == key:
+                return c
+        # Spoken forms: "8 iron" / "eight iron" for 8i, "pitching wedge" for PW.
+        from ..grounding import club_pattern
+
+        for c in self.clubs:
+            if re.fullmatch(club_pattern(c.name), name.strip(), flags=re.IGNORECASE):
                 return c
         raise LookupError(
             f"no club {name!r} in {self.name}'s profile (has: {', '.join(c.name for c in self.clubs) or 'none'})"

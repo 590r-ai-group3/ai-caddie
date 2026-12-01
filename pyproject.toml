@@ -16,6 +16,7 @@ dependencies = [
     "shapely>=2.0",
     "pyproj>=3.6",
     "tifffile>=2026.11.16",
+    "langsmith>=0.16.2",
     # Shared
     "pydantic>=2.8",
     "pyyaml>=6.0",
@@ -29,6 +30,9 @@ dependencies = [
 
 [project.scripts]
 caddie = "ai_caddie.cli:app"
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
 
 [dependency-groups]
 dev = ["pytest>=8.3", "ruff>=0.6", "mypy>=1.11", "types-PyYAML"]

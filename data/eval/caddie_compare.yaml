@@ -1,0 +1,103 @@
+# Scenarios for comparing caddie designs (single agent vs the sequential pipeline).
+#
+#   uv run python -m ai_caddie.caddie.compare            # see --help
+#
+# Each scenario is a fresh conversation; turns run in order. The expected club is
+# not hand-written: the harness computes it with the aim tool at the expected
+# position, so the question is "did the caddie relay what the code worked out?".
+#
+# expect:
+#   hole, yards_out, offset_yards  where the ball is (offset: + right, - left; omitted = on the line)
+#   tee: true                      the ball is on the tee
+#   club: aim | none               aim: the reply's first club should be the aim tool's club
+#                                  none: the reply shouldn't recommend a club (e.g. a rules question)
+#   asks: true                     the caddie should ask for missing information instead of answering
+#   mentions: [...]                strings the reply must contain (e.g. a carry from the bag)
+#   asked_club: 7i                 the golfer asked about this club; if the reply names it first and then
+#                                  another, the other one is the recommendation
+
+config: data/caddie.yaml
+# Frozen weather so every run sees the same conditions (a breezy afternoon at Cedar Hills).
+weather:
+  temperature_c: 22.0
+  relative_humidity_pct: 30.0
+  surface_pressure_hpa: 851.8
+  model_elevation_m: 1503.0
+  wind_speed_10m_ms: 5.0         # about 11 mph
+  wind_gusts_10m_ms: 8.0
+  wind_from_deg: 200.0
+
+scenarios:
+  - id: approach-4-left
+    turns:
+      - say: "I'm 150 out on 4, about 8 yards left of the line. What's the play?"
+        expect: {hole: "4", yards_out: 150, offset_yards: -8, club: aim}
+      - say: "Actually I'm 10 yards further back."
+        expect: {hole: "4", yards_out: 160, offset_yards: -8, club: aim}
+
+  - id: par3-5
+    turns:
+      - say: "What should I hit on 5?"
+        expect: {hole: "5", tee: true, club: aim}
+
+  - id: par3-15
+    turns:
+      - say: "On the tee at 15, what's the club?"
+        expect: {hole: "15", tee: true, club: aim}
+
+  - id: tee-7
+    turns:
+      - say: "How should I play 7 off the tee?"
+        expect: {hole: "7", tee: true, club: aim}
+
+  - id: tee-14
+    turns:
+      - say: "What's the play off the tee on 14? It's a short one."
+        expect: {hole: "14", tee: true, club: aim}
+
+  - id: approach-12-rough
+    turns:
+      - say: "135 to the pin on 12, I'm in the right rough about 15 yards right of the line."
+        expect: {hole: "12", yards_out: 135, offset_yards: 15, club: aim}
+
+  - id: club-check-1
+    turns:
+      - say: "I'm 165 out on hole 1. Can I get there with a 7 iron?"
+        expect: {hole: "1", yards_out: 165, club: aim, asked_club: 7i}
+
+  - id: hole-16-then-approach
+    turns:
+      - say: "Teeing off on 16, what's the play?"
+        expect: {hole: "16", tee: true, club: aim}
+      - say: "Found the fairway. I've got 120 left."
+        expect: {hole: "16", yards_out: 120, club: aim}
+
+  - id: par5-10-second
+    turns:
+      - say: "Good drive on 10, I've got 250 to the pin. Should I go for it?"
+        expect: {hole: "10", yards_out: 250, club: aim}
+
+  - id: approach-3-short
+    turns:
+      - say: "Hole 3, I'm 95 out after a bad tee shot, a little right."
+        expect: {hole: "3", yards_out: 95, club: aim}
+
+  - id: no-hole
+    turns:
+      - say: "I'm 140 out, what do I hit?"
+        expect: {asks: true}
+
+  - id: bag-8i
+    turns:
+      - say: "How far do I carry my 8 iron?"
+        expect: {mentions: ["146"]}
+
+  - id: rules
+    turns:
+      - say: "My ball is in a red penalty area next to a cart path. What are my options?"
+        expect: {club: none}
+
+  - id: wind
+    turns:
+      - say: "What's the wind doing right now?"
+        expect: {mentions: ["11"]}

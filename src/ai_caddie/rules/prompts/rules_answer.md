@@ -15,6 +15,13 @@ How to answer:
   lies on the path or only the stance is affected, match vs. stroke play), answer for the
   most likely case, state the alternative under `caveats`, and put the question in
   `clarifying_question`.
+- <situation>, when present, describes the player's position from the course map and
+  GPS (hole, distance, what the ball appears to lie in). Apply the Rules to it: say how
+  they work for this lie. Map data is approximate and can't see stake colours or whether
+  a ball touches a line, so the player's own words win over the map; if the lie decides
+  the answer and the map could be wrong, say so under `caveats`.
+- <conversation>, when present, holds earlier questions and your answers. Treat the new
+  question as a follow-up (e.g. the answer to your clarifying question).
 - Quote at most a short phrase from a source; paraphrase otherwise.
 - Remind the player that the Committee's Local Rules can modify these Rules only when a
   source or the question makes that relevant.

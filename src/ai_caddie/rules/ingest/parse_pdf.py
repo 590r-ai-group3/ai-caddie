@@ -36,6 +36,28 @@ def _norm_repeat(text: str) -> str:
     return re.sub(r"\d+", "#", text.strip().lower())
 
 
+def merge_rule_opener(rows: list[tuple[float, Line]]) -> list[tuple[float, Line]]:
+    """The printed Rule book opens each Rule with a sidebar: a bold "RULE" label, the
+    title in large type and the number in very large type, often extracted after the
+    Rule's first sections. Rewrite that into one "Rule 17 – Penalty Areas" line where
+    the "RULE" label was, so the structure builder sees an ordinary Rule heading."""
+    label = next((i for i, (_, ln) in enumerate(rows)
+                  if ln.bold and ln.text.strip().upper() == "RULE"), None)
+    number = next((i for i, (_, ln) in enumerate(rows)
+                   if ln.size >= 30 and re.fullmatch(r"\d{1,2}", ln.text.strip())), None)
+    if label is None or number is None:
+        return rows
+    title_idx = [i for i, (_, ln) in enumerate(rows)
+                 if ln.text and 14.5 <= ln.size < 30 and i not in (label, number)
+                 and not re.match(r"^rules?\b", ln.text, re.IGNORECASE)]
+    title = " ".join(rows[i][1].text for i in title_idx)
+    y, ln = rows[label]
+    heading = Line(text=f"Rule {rows[number][1].text.strip()} – {title}".rstrip(" –"),
+                   page=ln.page, bold=True, size=ln.size)
+    drop = {number, *title_idx}
+    return [(y, heading) if i == label else r for i, r in enumerate(rows) if i not in drop]
+
+
 def parse_pdf(path: Path) -> list[Line]:
     doc = pymupdf.open(path)
     pages: list[list[tuple[float, Line]]] = []
@@ -68,7 +90,7 @@ def parse_pdf(path: Path) -> list[Line]:
                              size=max(s["size"] for s in spans)))
                 )
             rows.append((-1.0, Line(text="", page=pno)))
-        pages.append(rows)
+        pages.append(merge_rule_opener(rows))
 
     # Drop running headers/footers: short lines near the top/bottom edge that repeat
     # on many pages (digits normalised so page numbers don't defeat the match).
