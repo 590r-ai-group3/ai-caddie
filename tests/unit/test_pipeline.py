@@ -353,7 +353,7 @@ def test_plan_club_change_and_safer(ctx):
     p.ask("150 out on 1")
     r = p.ask("play it safer")
     assert r.awaiting_approval and "Plan: **PW**, short of the bunker (lay up)." in r.text
-    assert "wants a safer play" in m.seen[-1][2][-1]["content"]
+    assert "wants a safer play" in m.seen[-1][1] and m.seen[-1][2][-1]["content"] == "150 out on 1"
     r = p.resume("club", "driver")  # the golfer overrules the strategist
     assert r.decision.club == "Driver" and r.decision.reasons == []
     writer_system = m.seen[-1][1]
@@ -371,6 +371,45 @@ def test_plan_lapses_on_a_new_question_and_cancel(ctx):
     p.pending = None
     assert p._plan_answer("no thanks") is None and p._plan_answer("nope") == ("cancel", None)
     assert p._plan_answer("7 iron") == ("club", "7i") and p._plan_answer("lay up") == ("safer", None)
+
+
+def test_safer_from_the_tee_finds_a_real_safer_target(ctx):
+    """The strategist only had one target to choose from, so "safer" came back as the same plan.
+    Now code finds a safer target (here a club down into the fairway, away from the water)."""
+    drive = {"club": "Driver", "target": "down the hole line", "play": "attack", "reasons": [], "risk": "water"}
+    m = Scripted(intake=[q(hole="1", position="tee", intent="tee_plan")],
+                 strategist=[drive, drive],  # the strategist ignores the request: code holds it to a change
+                 writer=["7-iron down the middle, take the water out of play."])
+    p = CaddiePipeline(ctx, m, approve_plan=True)
+    p.ask("how do I play 1?")
+    r = p.resume("safer")
+    assert "Safer target: about 150 yd, straight down the hole line with the 7i." in r.facts
+    assert "Chances with the safer target (approximate): fairway 100%." in r.facts
+    assert 'Play the "Safer target"' in m.seen[-1][1]
+    assert r.decision.club == "7i" and r.decision.play == "safe" and r.awaiting_approval
+    assert r.decision.reasons == ["water drops from 12% to almost nothing"]
+    assert r.text.startswith("Plan: **7i**, about 150 yd, straight down the hole line (play safe).")
+    assert next(s for s in r.stages if s.name == "strategist (safer)").detail["safer_enforced"] == "Driver -> 7i"
+    r = p.ask("sounds good")  # approved: the writer sees the safer plan and its facts
+    assert m.seen[-1][0] == "writer" and "Safer target" in m.seen[-1][1] and '"club": "7i"' in m.seen[-1][1]
+    assert r.text == "7-iron down the middle, take the water out of play."
+
+
+def test_safer_when_the_best_target_is_already_safe(ctx):
+    m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150)], strategist=[PLAN, PLAN])
+    p = CaddiePipeline(ctx, m, approve_plan=True)
+    p.ask("150 out on 1")
+    r = p.ask("can we play it a little safer here please?")  # longer than the old 6-word limit
+    assert "Safer target" not in r.facts and "no safer target" in m.seen[-1][1]
+    assert r.text.startswith("That's already the lowest-risk line I can find")
+
+
+def test_typed_club_down_takes_the_next_club(ctx):
+    m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150)], strategist=[PLAN])
+    p = CaddiePipeline(ctx, m, approve_plan=True)
+    p.ask("150 out on 1")
+    assert p._plan_answer("club down") == ("club", "PW") and p._plan_answer("take one more club") == ("club", "Driver")
+    assert p._plan_answer("lay up from 120") is None  # a new position is a new question
 
 
 def test_strategist_reasons_with_invented_numbers_are_dropped(ctx):

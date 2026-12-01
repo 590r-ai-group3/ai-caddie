@@ -22,13 +22,24 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from ..agent.tools import CaddieContext
+from ..agent.tools import CaddieContext, run_tool
 from ..competition import DISTANCE_ONLY, NOTICE
 from ..grounding import allowed_numbers, club_mentions, ungrounded
 from ..llm import ChatModel, ChatResult, LLMError, parse_json
 from ..tracing import _jsonable, span
 from . import prompts
-from .facts import _bag_club, fact_sheet, gather, remember, resolve, sanity
+from .facts import (
+    _bag_club,
+    aim_club,
+    aim_where,
+    chances,
+    fact_sheet,
+    facts_aim,
+    gather,
+    remember,
+    resolve,
+    sanity,
+)
 from .models import Decision, PipelineReply, Resolved, RoundState, ShotQuery, Stage
 
 DECIDES = {"shot_advice", "tee_plan", "club_check"}  # intents that get a strategist decision
@@ -62,7 +73,11 @@ def field_guide(model: type[BaseModel]) -> str:
 _APPROVE = re.compile(r"(y|yes|yep|yeah|ok|okay|approved?|go|go ahead|sounds good|do it|let'?s go|good|perfect)[\s.!]*",
                       re.IGNORECASE)
 _CANCEL = re.compile(r"(no|nope|cancel|skip|scrap it|never ?mind)[\s.!]*", re.IGNORECASE)
-_SAFER = re.compile(r"\b(safer|play (it )?safe|more conservative|less risk|lay ?up)\b", re.IGNORECASE)
+_SAFER = re.compile(r"\b(safer|play (it )?safe|more conservative|less (risk|risky|aggressive)|lay ?up|bail out|"
+                    r"stay away from|away from (the )?(water|bunkers?|trees|hazards?|trouble))\b", re.IGNORECASE)
+_CLUB_STEP = re.compile(r"\b(?:(club|go) (down|up)|(down|up) (a|one) club|(less|more) club)\b", re.IGNORECASE)
+_SAFER_WEIGHTS = (1.5, 2.0, 3.0, 5.0, 8.0)  # miss_weight steps for each "safer" (see StrategyConfig.miss_weight)
+_TROUBLE = ("water", "out_of_bounds", "bunker", "trees")
 _RISK = {"attack": 2, "safe": 1, "info": 1, "lay_up": 0}
 
 
@@ -74,6 +89,27 @@ class _Pending:
     text: str  # the golfer's question
     allowed: list[float]
     since: float  # perf_counter when the plan went out
+    base_facts: str = ""  # the fact sheet before any safer target was added
+    weight: float = 1.0  # miss_weight of the target on the table
+    aim: dict[str, Any] | None = None  # the aim result on the table (best target, then each safer one)
+
+
+def _aim_output(reply: PipelineReply) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """The aim tool's (args, result) from this reply's tools, if it ran and worked."""
+    for name, args, text, err in reply.tool_outputs:
+        if name == "aim" and not err:
+            return args, json.loads(text)
+    return None
+
+
+def _trouble(d: dict[str, Any]) -> float:
+    """Chance (0-1) that an aim result finishes in a bunker, the trees, water or out of bounds."""
+    return sum(d["aim"]["outcomes"].get(k, 0.0) for k in _TROUBLE)
+
+
+def _safer_than(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """`a` is a safer target than `b` in a way a golfer would notice: at least 5 points less trouble."""
+    return _trouble(b) - _trouble(a) >= 0.05
 
 
 def plan_text(d: Decision) -> str:
@@ -240,7 +276,9 @@ class CaddiePipeline:
         if r.intent in DECIDES and (self.split or self.approve_plan):
             self._decide(reply, text, allowed)
             if self.approve_plan:  # human checkpoint: the writer waits for the golfer
-                self.pending = _Pending(reply, text, allowed, time.perf_counter())
+                found = _aim_output(reply)
+                self.pending = _Pending(reply, text, allowed, time.perf_counter(), reply.facts,
+                                        aim=found[1] if found else None)
                 reply.awaiting_approval = True
                 reply.text = plan_text(reply.decision)
                 return
@@ -287,14 +325,13 @@ class CaddiePipeline:
                 safer_than: Decision | None = None) -> Decision:
         """Strategist call, then code checks: a club from the bag, and no reason or risk with an invented number
         (the golfer reads these in the plan before anything is written)."""
-        user, stage = text, "strategist"
+        stage = "strategist"
+        system = prompts.STRATEGIST.format(player=self.ctx.player.name, facts=reply.facts)
         if safer_than is not None:
-            user += ("\n\nThe golfer wants a safer play than this one: " + safer_than.model_dump_json()
-                     + ". Keep the ball further from the main risk, even if it costs distance.")
             stage = "strategist (safer)"
-        d: Decision = self._structured(reply, stage, self.strategist_model,
-                                       prompts.STRATEGIST.format(player=self.ctx.player.name, facts=reply.facts),
-                                       user, Decision)
+            how = prompts.SAFER_FOUND if "\nSafer target:" in reply.facts else prompts.SAFER_NONE
+            system += prompts.SAFER.format(plan=safer_than.model_dump_json(), how=how)
+        d: Decision = self._structured(reply, stage, self.strategist_model, system, text, Decision)
         detail = reply.stages[-1].detail
         clubs = self.clubs
         if fixed := self._check_decision(d, clubs, reply):
@@ -343,16 +380,31 @@ class CaddiePipeline:
     def _plan_answer(self, text: str) -> tuple[str, str | None] | None:
         """A short typed reply to a waiting plan ("yes", "safer", "6 iron"), or None for a new question."""
         core = re.sub(r"\s*\([^)]*\)\s*$", "", text).strip()  # the UI may append "(I'm on hole 3.)"
-        if len(core.split()) > 6:
+        words = len(core.split())
+        if words > 15 or re.search(r"\b\d{2,3}\b", core):  # a new position ("from 150") is a new question
             return None
         if _APPROVE.fullmatch(core):
             return "approve", None
         if _CANCEL.fullmatch(core):
             return "cancel", None
+        hits = club_mentions(core, self.clubs)
+        if len(hits) == 1 and words <= 8:  # "lay up with the 9 iron": the golfer named the club
+            return "club", hits[0]
+        if (step := _CLUB_STEP.search(core)) and self.pending is not None:
+            down = "down" in step.group(0).lower() or "less" in step.group(0).lower()
+            if (name := self._club_step(self.pending.reply.decision.club, down)) is not None:
+                return "club", name
         if _SAFER.search(core):
             return "safer", None
-        hits = club_mentions(core, self.clubs)
-        return ("club", hits[0]) if len(hits) == 1 else None
+        return None
+
+    def _club_step(self, club: str, down: bool) -> str | None:
+        """The next club shorter (`down`) or longer than `club` in the bag, if there is one."""
+        names = self.clubs  # longest first
+        if club not in names:
+            return None
+        i = names.index(club) + (1 if down else -1)
+        return names[i] if 0 <= i < len(names) else None
 
     def resume(self, action: str, club: str | None = None) -> PipelineReply:
         """The golfer's answer to the waiting plan: approve, club (use `club` instead), safer (ask the
@@ -371,17 +423,7 @@ class CaddiePipeline:
             reply.text = "OK, scrap that plan. Ask again when you're ready."
             return reply
         if action == "safer":
-            try:
-                new = self._decide(reply, p.text, p.allowed, safer_than=d)
-            except (LLMError, ValidationError) as err:
-                reply.error = f"{type(err).__name__}: {str(err)[:300]}"
-                reply.decision = d
-                reply.text = "I couldn't find a safer play. " + plan_text(d)
-                return reply
-            p.since = time.perf_counter()
-            same = new.club == d.club and new.play == d.play
-            reply.text = ("I'd still play it this way. " if same else "") + plan_text(new)
-            return reply
+            return self._safer(reply, p, d)
         note = ""
         if action == "club":
             name = _bag_club(self.ctx, club or "")
@@ -398,6 +440,65 @@ class CaddiePipeline:
             reply.error = f"{type(err).__name__}: {str(err)[:300]}"
             reply.text, reply.fallback_used = plan_text(d).rsplit("\n", 1)[0], True  # the plan itself, approved
         return reply
+
+    def _safer_aim(self, reply: PipelineReply, p: _Pending) -> tuple[float, dict[str, Any]] | None:
+        """3. code: the aim search again, weighing misses more each step, until it finds a target with
+        clearly less trouble than the one on the table. None when no step does (it's already the safe one)."""
+        found = _aim_output(reply)
+        if found is None or p.aim is None:
+            return None
+        args = found[0]
+        for w in (w for w in _SAFER_WEIGHTS if w > p.weight):
+            text, err = run_tool(self.ctx, "aim", {**args, "miss_weight": w})
+            if err:
+                return None
+            out = json.loads(text)
+            out.pop("_ellipses", None)
+            if _safer_than(out, p.aim):
+                return w, out
+        return None
+
+    def _safer(self, reply: PipelineReply, p: _Pending, d: Decision) -> PipelineReply:
+        """The golfer wants less risk than plan `d`: code finds a safer target and adds it to the facts, the
+        strategist picks the new plan from it, and code holds it to a real change (another club or line)."""
+        found = None
+        try:
+            found = self._code(reply, "safer target", lambda: self._safer_aim(reply, p), weight_from=p.weight)
+            if found:
+                p.weight, p.aim = found
+                reply.facts = p.base_facts + "\n" + "\n".join(facts_aim(self.ctx, p.aim, safer=True))
+                p.allowed = allowed_numbers([reply.facts, p.text, *(o[2] for o in reply.tool_outputs)])
+                reply.stages[-1].detail.update(club=aim_club(p.aim), target=aim_where(p.aim))
+            new = self._decide(reply, p.text, p.allowed, safer_than=d)
+        except (LLMError, ValidationError) as err:
+            reply.error = f"{type(err).__name__}: {str(err)[:300]}"
+            if not found:
+                reply.decision = d
+                reply.text = "I couldn't find a safer play. " + plan_text(d)
+                return reply
+            new = None
+        p.since = time.perf_counter()
+        if found and (new is None or (new.club == d.club and (aim_club(p.aim) != d.club
+                                                              or new.target.strip().lower() == d.target.strip().lower()))):
+            # The strategist handed back the plan the golfer turned down: play the safer target as code found it.
+            if new is not None:
+                reply.stages[-1].detail["safer_enforced"] = f"{new.club} -> {aim_club(p.aim)}"
+            new = reply.decision = self._safer_decision(reply, p, d)
+        if not found and new.club == d.club and new.play == d.play:
+            reply.text = "That's already the lowest-risk line I can find, so I'd still play it this way. " + plan_text(new)
+        else:
+            reply.text = plan_text(new)
+        return reply
+
+    def _safer_decision(self, reply: PipelineReply, p: _Pending, d: Decision) -> Decision:
+        """The safer target as a plan, built in code (every number is on the fact sheet)."""
+        found = _aim_output(reply)
+        before, after = chances(found[1]) if found else {}, chances(p.aim)
+        reasons = [f"{k.replace('_', ' ')} drops from {before[k]}% to "
+                   + (f"{after[k]}%" if k in after else "almost nothing")
+                   for k in _TROUBLE if before.get(k, 0) > after.get(k, 0)][:2]
+        return Decision(club=aim_club(p.aim), target=aim_where(p.aim), play="safe",
+                        reasons=reasons or ["further from the trouble"], risk=d.risk)
 
     def _check_decision(self, d: Decision, clubs: list[str], reply: PipelineReply) -> str | None:
         """Return a corrected club name if the strategist named one that isn't in the bag."""

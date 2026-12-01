@@ -63,6 +63,15 @@ Decision:
 {decision}
 {note}"""
 
+# Appended to STRATEGIST when the golfer asks for a safer play than the plan on the table.
+SAFER = """
+The golfer turned down this plan and wants a safer play: {plan}
+{how}"""
+SAFER_FOUND = ('Play the "Safer target" and its club from the facts: a different club or a different line from '
+               "the plan they turned down, never the same one. Use the safer target's chances in a reason.")
+SAFER_NONE = ("The facts have no safer target than the best one: it is already the lowest-risk line. Keep it unless "
+              "the facts give a clear lower-risk choice.")
+
 # Goes in the writer's {note} when the golfer changed the plan's club themselves.
 GOLFER_CLUB = ("The golfer chose the {club} themselves. Back their choice: say the target and the main thing to "
                "avoid. Don't argue for another club.\n")

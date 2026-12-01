@@ -28,7 +28,7 @@ from ..course.queries import (
     point_yards_out,
     tee_position,
 )
-from ..course.strategy import AimWind, best_aim
+from ..course.strategy import AimWind, StrategyConfig, best_aim
 from ..elevation import ElevationService, ElevationUnavailable
 from ..player import PlayerProfile
 from ..plays_like import PlaysLikeConfig
@@ -222,7 +222,10 @@ def shot(ctx: CaddieContext, hole: str, yards_out=None, offset_yards=None, lat=N
     }
 
 
-def aim(ctx: CaddieContext, hole: str, yards_out=None, offset_yards=None, lat=None, lon=None) -> dict[str, Any]:
+def aim(ctx: CaddieContext, hole: str, yards_out=None, offset_yards=None, lat=None, lon=None,
+        miss_weight: float = 1.0) -> dict[str, Any]:
+    """`miss_weight` > 1: a cautious target (see StrategyConfig.miss_weight); the sequential caddie's
+    "play safer" uses it. Not in the agent's tool schema."""
     h = _hole(ctx, hole)
     ball, how = _position(ctx, h, {"yards_out": yards_out, "offset_yards": offset_yards, "lat": lat, "lon": lon})
     start = ball if ball is not None else tee_position(h, ctx.player.tee_set)
@@ -233,7 +236,8 @@ def aim(ctx: CaddieContext, hole: str, yards_out=None, offset_yards=None, lat=No
     approach = None if to_pin.club.out_of_range else ctx.player.club(to_pin.club.club)
     w = to_pin.conditions.wind
     wind = AimWind(from_deg=w.wind_from_deg, speed_10m_ms=w.speed_10m_ms, alpha=w.alpha)
-    a = best_aim(ctx.course, h, ctx.player, start, distance_scale=scale, approach_club=approach, wind=wind)
+    a = best_aim(ctx.course, h, ctx.player, start, distance_scale=scale, approach_club=approach, wind=wind,
+                 config=StrategyConfig(miss_weight=miss_weight))
     target = Point(*ctx.course.projector.to_local(a.aim_lat, a.aim_lon))
     extra: list[str] = []
     if a.mode == "approach":

@@ -224,8 +224,40 @@ def facts_shot(ctx: CaddieContext, d: dict[str, Any], with_club: bool, distances
     return lines
 
 
-def facts_aim(ctx: CaddieContext, d: dict[str, Any]) -> list[str]:
+def aim_club(d: dict[str, Any]) -> str:
+    """The club an aim result says to hit (the aim tool re-picks it for the aim point on an approach)."""
     a = d["aim"]
+    return a["club"] if a["mode"] != "approach" or d["club"]["out_of_range"] else d["club"]["club"]
+
+
+def aim_where(d: dict[str, Any]) -> str:
+    """Where an aim result points, in words (no club)."""
+    a = d["aim"]
+    if a["mode"] == "approach":
+        off = a.get("aim_offset_from_pin_yards") or 0
+        return "at the pin" if off < 1 else f"{off:.0f} yd {a['aim_side_of_line']} of the pin"
+    lat = abs(a.get("aim_lateral_yards") or 0)
+    side = "straight down the hole line" if lat < 1 else f"{lat:.0f} yd {a['aim_side_of_line']} of the hole line"
+    return f"about {_yd(a['distance_yards'])} yd, {side}"
+
+
+def chances(d: dict[str, Any]) -> dict[str, float]:
+    """Landing chances as whole percents, as the fact sheet prints them."""
+    return {k: round(v * 100) for k, v in d["aim"]["outcomes"].items() if v >= 0.005}
+
+
+def facts_aim(ctx: CaddieContext, d: dict[str, Any], safer: bool = False) -> list[str]:
+    """`safer`: the cautious target offered when the golfer asks for a safer play (labelled apart from
+    the best target, which stays on the sheet above it)."""
+    a = d["aim"]
+    if safer:
+        odds = chances(d)
+        lines = [f"Safer target: {aim_where(d)} with the {aim_club(d)}.",
+                 *_plays_like(d["plays_like_to_aim"], "To the safer target"),
+                 _club_line(ctx, d["club"], "Club for the safer target"),
+                 "Chances with the safer target (approximate): "
+                 + ", ".join(f"{k.replace('_', ' ')} {v}%" for k, v in sorted(odds.items(), key=lambda kv: -kv[1])) + "."]
+        return lines
     lines = []
     if a["mode"] == "approach":
         off = a.get("aim_offset_from_pin_yards") or 0
