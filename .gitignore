@@ -1,0 +1,26 @@
+# Python / tooling
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+
+# Secrets
+.env
+
+# Downloaded data, caches and derived data (OSM responses, elevation grids,
+# copyrighted Rules PDFs, rules chunks and indexes): never commit
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+logs/
+
+# OS
+.DS_Store
+
+# Eval runs: full transcripts and rules eval output (the caddie .md summaries are kept)
+evals/reports/**/*.json
+evals/reports/rules-*

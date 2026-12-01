@@ -1,0 +1,44 @@
+# Augusta National Golf Club (Augusta, GA): reference course for validation.
+# Yardages are the standard Masters setup for 2026 (tees move day to day).
+scorecard_source: "GOLF.com, 'How long is Augusta National?' (2026-04-09), https://golf.com/news/augusta-national-length-how-long-is-masters-course/ ; totals 3,775/3,790/7,565 cross-checked with PGA Tour course stats. Retrieved 2026-11-18."
+
+# OSM mappers tag the Masters tees tee=championship.
+tee_tags: {masters: championship}
+
+holes:
+  1:
+    scorecard_yards: {masters: 445}   # par 4
+  2:
+    scorecard_yards: {masters: 585}   # par 5
+  3:
+    scorecard_yards: {masters: 350}   # par 4
+  4:
+    scorecard_yards: {masters: 240}   # par 3
+  5:
+    scorecard_yards: {masters: 495}   # par 4
+  6:
+    scorecard_yards: {masters: 180}   # par 3
+  7:
+    scorecard_yards: {masters: 450}   # par 4
+  8:
+    scorecard_yards: {masters: 570}   # par 5
+  9:
+    scorecard_yards: {masters: 460}   # par 4
+  10:
+    scorecard_yards: {masters: 495}   # par 4
+  11:
+    scorecard_yards: {masters: 520}   # par 4
+  12:
+    scorecard_yards: {masters: 155}   # par 3
+  13:
+    scorecard_yards: {masters: 545}   # par 5
+  14:
+    scorecard_yards: {masters: 440}   # par 4
+  15:
+    scorecard_yards: {masters: 550}   # par 5
+  16:
+    scorecard_yards: {masters: 170}   # par 3
+  17:
+    scorecard_yards: {masters: 450}   # par 4
+  18:
+    scorecard_yards: {masters: 465}   # par 4

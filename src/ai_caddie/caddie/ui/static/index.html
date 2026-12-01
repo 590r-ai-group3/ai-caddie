@@ -1,0 +1,930 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f7a4d">
+<title>AI Caddie</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-rotate@0.2.8/dist/leaflet-rotate-src.js"></script>
+<style>
+:root {
+  --bg: #f6f7f5; --panel: #ffffff; --ink: #1c2420; --muted: #5d6b63; --line: #dde3df;
+  --accent: #1f7a4d; --accent-ink: #ffffff; --warn: #a15c00; --bad: #b3261e;
+  --chip: #eef3f0; --user: #e3f1e9; --shadow: 0 1px 3px rgba(0,0,0,.08);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #101412; --panel: #171c19; --ink: #e6ece8; --muted: #9aa8a0; --line: #2a322e;
+    --accent: #3fb47a; --accent-ink: #08130d; --warn: #e3a64a; --bad: #f2867e;
+    --chip: #202824; --user: #1d3328; --shadow: none;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }  /* no mobile font boosting */
+body { height: 100dvh; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr); }
+header { position: relative; z-index: 1100; display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+header h1 { font-size: 15px; margin: 0; font-weight: 650; }
+header .sub { color: var(--muted); font-size: 12px; }
+.coursebox { position: relative; }
+#coursebtn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; margin: -2px -6px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+#coursebtn:disabled { cursor: default; }
+#coursebtn:disabled .chev { display: none; }
+#coursebtn:not(:disabled):hover, #coursebtn[aria-expanded="true"] { background: var(--chip); }
+#coursebtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chev { width: 14px; height: 14px; color: var(--muted); transition: transform .15s; }
+#coursebtn[aria-expanded="true"] .chev { transform: rotate(180deg); }
+#coursemenu { position: absolute; top: calc(100% + 6px); left: -6px; z-index: 1000; min-width: 260px; padding: 4px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+#coursemenu .label { padding: 6px 10px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+#coursemenu button { display: grid; grid-template-columns: 18px 1fr; gap: 2px 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--ink); text-align: left; font: inherit; cursor: pointer; }
+#coursemenu button:hover, #coursemenu button:focus-visible { background: var(--chip); outline: none; }
+#coursemenu .tick { grid-row: span 2; align-self: center; color: var(--accent); }
+#coursemenu .nm { font-weight: 600; }
+#coursemenu .pl { grid-column: 2; font-size: 12px; color: var(--muted); }
+#holes { display: flex; gap: 4px; margin-left: auto; align-items: center; }
+#strip { display: flex; gap: 4px; flex-wrap: wrap; }
+#holes button { min-width: 32px; padding: 4px 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+  border-radius: 6px; cursor: pointer; font: inherit; font-size: 13px; }
+#holes button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+/* --side-w: the panel width the golfer dragged to; CSS still keeps 320px of map however narrow the window. */
+main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, var(--side-w, 400px), max(320px, 100vw - 320px)); min-height: 0; }
+#map { min-height: 0; }
+aside { position: relative; display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; border-left: 1px solid var(--line); background: var(--panel); }
+/* Desktop: drag the panel's left edge to make it wider or narrower (arrow keys when focused, double-click resets). */
+#resizer { position: absolute; top: 0; bottom: 0; left: -4px; width: 8px; z-index: 1001; cursor: col-resize; touch-action: none; }
+#resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background .15s; }
+#resizer:hover::after, #resizer:focus-visible::after, body.resizing #resizer::after { background: var(--accent); }
+#resizer:focus-visible { outline: none; }
+body.resizing { cursor: col-resize; user-select: none; }
+body.resizing #map { pointer-events: none; }
+#info { padding: 12px 16px; border-bottom: 1px solid var(--line); overflow-y: auto; max-height: 52vh; }
+#info h2 { font-size: 16px; margin: 0 0 4px; }
+.muted { color: var(--muted); }
+.row { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+.chip { background: var(--chip); border-radius: 6px; padding: 3px 8px; font-size: 12.5px; }
+.big { font-size: 30px; font-weight: 700; line-height: 1; }
+.club { font-size: 20px; font-weight: 650; color: var(--accent); }
+.note { color: var(--warn); font-size: 12.5px; margin: 2px 0; }
+.err { color: var(--bad); }
+table.hz { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 4px; }
+table.hz td { padding: 2px 4px; border-top: 1px solid var(--line); }
+.btns { display: flex; gap: 6px; margin-top: 8px; }
+.btn { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; font-size: 12.5px; }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+/* A column, not a grid: the plan/competition row and the hidden log come and go, and the log must take the rest. */
+#chat { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+#chat .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; font-size: 12px; color: var(--muted); }
+#chat .head .who { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+#newchat { flex: none; }
+#chatname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seg { display: inline-flex; flex: none; border: 1px solid var(--line); border-radius: 7px; padding: 2px; background: var(--bg); }
+.seg button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 600; padding: 3px 10px; border-radius: 5px; cursor: pointer; }
+.seg button.on { background: var(--panel); color: var(--ink); box-shadow: var(--shadow); }
+#chat[data-mode="caddie"] #rlog, #chat[data-mode="rules"] #log, #chat[data-mode="rules"] #modes { display: none; }
+.rules .opt { border-left: 3px solid var(--accent); padding: 2px 0 2px 8px; margin: 6px 0; }
+.rules .opt b { display: block; }
+.rules .pen { color: var(--warn); font-size: 12.5px; }
+.rules .sit { font-size: 11.5px; color: var(--muted); margin-bottom: 4px; }
+.rules .ask { font-style: italic; }
+.rules .cites { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.rules details { margin-top: 4px; font-size: 12.5px; }
+.rules details summary { cursor: pointer; color: var(--muted); }
+.rules details .src { margin: 6px 0; padding: 6px 8px; background: var(--panel); border-radius: 6px; white-space: pre-wrap; }
+.rules details .src b { display: block; margin-bottom: 2px; }
+#log, #rlog { flex: 1 1 0; overflow-y: auto; padding: 0 16px 8px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.msg { padding: 8px 10px; border-radius: 8px; max-width: 95%; overflow-wrap: anywhere; }
+.msg.user { background: var(--user); align-self: flex-end; }
+.msg.caddie { background: var(--chip); }
+.msg ul { margin: 4px 0; padding-left: 18px; }
+.msg p { margin: 4px 0; }
+form { display: flex; gap: 6px; padding: 10px 16px; border-top: 1px solid var(--line); }
+textarea { flex: 1; resize: none; height: 40px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; background: var(--bg); color: var(--ink); }
+.ctx { font-size: 11.5px; color: var(--muted); padding: 0 16px 4px; }
+.spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: s 1s linear infinite; vertical-align: -2px; }
+@keyframes s { to { transform: rotate(360deg); } }
+.drawbar { background: var(--panel); color: var(--ink); padding: 6px 8px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.3); font-size: 12.5px; display: flex; gap: 4px; align-items: center; flex-wrap: wrap; max-width: 330px; }
+.drawbar button { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 3px 7px; cursor: pointer; font: inherit; }
+.drawbar button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.modes { display: flex; gap: 10px; padding: 0 16px 6px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+.modes label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.modes[hidden] { display: none; }
+.comp { display: inline-block; background: var(--warn); color: #000; border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 650; vertical-align: 2px; }
+.plan { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+/* The shot card: club and aim at a glance, then what to keep in mind, why, and what to avoid. */
+.msg.caddie:has(.card) { width: 95%; }
+.card { display: grid; gap: 6px; }
+.card .pre { margin: 0; }
+.card .tag { justify-self: start; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--warn); }
+.card .top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.card .clubname { font-size: 22px; font-weight: 750; line-height: 1.1; color: var(--accent); }
+.card .play { font-size: 11.5px; font-weight: 650; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; color: var(--muted); }
+.card .play.attack { color: var(--accent); }
+.card .play.lay_up { color: var(--warn); }
+.card .aim { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: baseline; font-size: 15px; font-weight: 600; }
+.card .lbl { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.card .say { margin: 0; color: var(--muted); }
+.card .sec { background: var(--panel); border-radius: 6px; padding: 6px 10px; }
+.card .sec ul { margin: 2px 0 0; padding-left: 18px; }
+.card .sec li { margin: 1px 0; }
+.card .sec.keep li::marker { color: var(--accent); }
+.card .avoid { color: var(--bad); font-size: 13px; }
+.card .avoid b { font-weight: 650; }
+.card .foot { font-size: 12px; }
+.plan select { font: inherit; font-size: 12.5px; border: 1px solid var(--line); border-radius: 6px; padding: 4px; background: var(--panel); color: var(--ink); }
+.tabs { display: none; }
+.badge { display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; background: var(--accent); vertical-align: 2px; }
+.leaflet-tooltip.yd { background: rgba(0,0,0,.7); color: #fff; border: 0; font-weight: 600; }
+@media (max-width: 760px) {
+  /* Phone: map on top, a bottom sheet with Shot / Caddie tabs that can grow. */
+  header { padding: 6px 12px; padding-top: max(6px, env(safe-area-inset-top)); gap: 6px; }
+  header .sub { font-size: 11.5px; }
+  #holes { width: 100%; margin-left: 0; }
+  body { overflow: hidden; }
+  header { flex-wrap: nowrap; flex-direction: column; align-items: stretch; }
+  header > * { min-width: 0; }
+  #strip { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; }
+  #strip::-webkit-scrollbar { display: none; }
+  #holes button { min-width: 40px; min-height: 38px; flex: none; scroll-snap-align: center; font-size: 15px; }
+  main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  aside, #info, #chat { min-width: 0; }
+  #resizer { display: none; }
+  aside { grid-template-rows: auto minmax(0, 1fr); height: 44dvh; border-left: 0; border-top: 1px solid var(--line);
+    border-radius: 14px 14px 0 0; margin-top: -14px; position: relative; z-index: 1001; box-shadow: 0 -4px 16px rgba(0,0,0,.18); transition: height .2s; }
+  aside.tall { height: 82dvh; }
+  .tabs { display: flex; align-items: center; gap: 4px; padding: 6px 10px 4px; border-bottom: 1px solid var(--line); }
+  .tabs button { flex: 1; min-height: 38px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
+  .tabs button.on { background: var(--chip); color: var(--ink); }
+  .tabs #grow { flex: none; width: 44px; font-size: 18px; }
+  aside[data-tab="info"] #chat, aside[data-tab="chat"] #info { display: none; }
+  #info { max-height: none; border-bottom: 0; padding: 10px 14px; }
+  #chat .head { padding: 6px 14px; }
+  #log, #rlog { padding: 0 14px 8px; }
+  form { padding: 8px 12px; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  textarea { font-size: 16px; height: 44px; }  /* 16px stops iOS zooming in on focus */
+  .btn { min-height: 40px; padding: 8px 12px; font-size: 14px; }
+  .btns { flex-wrap: wrap; }
+  .big { font-size: 34px; }
+  .drawbar { max-width: calc(100vw - 90px); }
+  .drawbar button { min-height: 34px; padding: 4px 9px; }
+  .leaflet-control-zoom { display: none; }  /* pinch to zoom */
+  .leaflet-bottom { bottom: 14px; }  /* above the sheet's rounded top edge */
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="coursebox">
+    <button id="coursebtn" type="button" aria-haspopup="menu" aria-expanded="false" disabled>
+      <h1 id="title">AI Caddie</h1><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <div class="sub" id="subtitle">Loading course…</div>
+    <div id="coursemenu" role="menu" hidden></div>
+  </div>
+  <div id="holes"><button id="prev" title="Previous hole (←)" aria-label="Previous hole">‹</button><div id="strip"></div><button id="next" title="Next hole (→)" aria-label="Next hole">›</button></div>
+</header>
+<main>
+  <div id="map"></div>
+  <aside data-tab="info">
+    <div id="resizer" role="separator" aria-orientation="vertical" aria-label="Resize panel" tabindex="0" title="Drag to resize (double-click to reset)"></div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="info" class="on" aria-selected="true">Shot</button>
+      <button role="tab" data-tab="chat" aria-selected="false">Caddie</button>
+      <button id="grow" type="button" aria-label="Expand panel" aria-expanded="false">⌃</button>
+    </nav>
+    <section id="info"><p class="muted">Pick a hole.</p></section>
+    <section id="chat" data-mode="caddie">
+      <div class="head"><div class="who"><div class="seg" role="tablist" aria-label="Ask"><button type="button" role="tab" data-mode="caddie" class="on" aria-selected="true">Caddie</button><button type="button" role="tab" data-mode="rules" aria-selected="false">Rules</button></div><span id="chatname">Caddie</span></div><button class="btn" id="newchat" type="button">New chat</button></div>
+      <div class="modes" id="modes" hidden>
+        <label title="See the caddie's plan (club, target, risk) and approve or change it before the caddie answers"><input type="checkbox" id="optApprove"> Approve plans</label>
+        <label title="Rule 4.3: distances, the forecast and your own carries only. No plays-like, club or aim."><input type="checkbox" id="optComp"> Competition round</label>
+      </div>
+      <div id="log"></div>
+      <div id="rlog"></div>
+      <div>
+        <div class="ctx" id="ctx"></div>
+        <form id="form"><textarea id="input" placeholder="Ask the caddie… (Enter to send)"></textarea><button class="btn primary">Send</button></form>
+      </div>
+    </section>
+  </aside>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const narrow = matchMedia("(max-width: 760px)");  // phone layout: bottom sheet with tabs
+const TAP = matchMedia("(pointer: coarse)").matches ? "Tap" : "Click";
+const canLocate = window.isSecureContext && "geolocation" in navigator;  // browsers only allow GPS over HTTPS (or localhost)
+const state = { hole: null, ball: null, groups: {}, all: null, data: null, mode: "caddie" };
+const activeLog = () => $(state.mode === "rules" ? "#rlog" : "#log");
+const STYLE = {
+  fairway: { color: "#5fbf6b", weight: 1, fillOpacity: 0.25 },
+  green: { color: "#9bff8f", weight: 2, fillOpacity: 0.35 },
+  tee: { color: "#e8f5e9", weight: 1, fillOpacity: 0.4 },
+  bunker: { color: "#f1d48a", weight: 1, fillOpacity: 0.6 },
+  water: { color: "#4aa3df", weight: 1, fillOpacity: 0.5 },
+  trees: { color: "#2e6b3a", weight: 1, fillOpacity: 0.3 },
+  out_of_bounds: { color: "#ffffff", weight: 2, dashArray: "4 4", fillOpacity: 0 },
+};
+
+// rotate: hole by hole, the map turns so the tee is at the bottom and the green at the top.
+const map = L.map("map", { zoomControl: true, zoomSnap: 0.25, rotate: true, bearing: 0, touchRotate: false, shiftKeyRotate: false });
+const sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+  { maxZoom: 19, attribution: "Imagery © Esri, Maxar, Earthstar Geographics" });
+const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  { maxZoom: 19, attribution: "© OpenStreetMap contributors" });
+sat.addTo(map);
+L.control.layers({ Satellite: sat, Map: osm }, {}, { position: "topleft" }).addTo(map);
+const featureLayer = L.layerGroup().addTo(map);
+const shotLayer = L.layerGroup().addTo(map);
+const aimLayer = L.layerGroup().addTo(map);
+
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const yd = (v) => (v == null ? "–" : Math.round(v));
+const sgn = (v) => (v == null ? "–" : (v > 0 ? "+" : "") + Math.round(v));
+
+function md(text) {  // minimal markdown: paragraphs, bullets, bold, italics, code
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>").replace(/(^|\W)\*(\S.*?)\*(?=\W|$)/g, "$1<i>$2</i>");
+  let html = "", list = false;
+  for (const line of text.split("\n")) {
+    const m = line.match(/^\s*[-*]\s+(.*)/);
+    if (m) { if (!list) { html += "<ul>"; list = true; } html += `<li>${inline(m[1])}</li>`; continue; }
+    if (list) { html += "</ul>"; list = false; }
+    if (line.trim()) html += `<p>${inline(line)}</p>`;
+  }
+  return html + (list ? "</ul>" : "");
+}
+
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const data = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+
+function makeLayer(f) {
+  const k = f.properties.kind;
+  if (f.properties.traced_id) {  // traced by the player: distinct look, click to delete
+    const st = { trees: { color: "#7cff6b", weight: 2, fillOpacity: 0.3 },
+      water: { color: "#4aa3df", weight: 2, fillOpacity: 0.5 }, bunker: { color: "#f1d48a", weight: 2, fillOpacity: 0.6 } }[k];
+    return L.geoJSON(f, { style: { ...st, bubblingMouseEvents: false } })
+      .bindTooltip(`Traced ${esc(k.replace(/_/g, " "))} (click to delete)`)
+      .on("click", (e) => { L.DomEvent.stop(e); deleteTraced(f.properties.traced_id, k); });
+  }
+  if (k === "hole") return L.geoJSON(f, { style: { color: "#ffffff", weight: 2, opacity: 0.55, dashArray: "6 6" } });
+  if (k === "pin") return L.geoJSON(f, { pointToLayer: (_, ll) => L.circleMarker(ll, { radius: 5, color: "#fff", weight: 2, fillColor: "#e53935", fillOpacity: 1 }) });
+  if (k === "tee_set") {
+    if (f.properties.tee_set !== state.data.tee_set) return null;  // only the player's tees
+    return L.geoJSON(f, { pointToLayer: (_, ll) => L.circleMarker(ll, { radius: 4, color: "#000", weight: 1, fillColor: "#ffffff", fillOpacity: 1 }) })
+      .bindTooltip(`${esc(f.properties.tee_set)} tee`);
+  }
+  const layer = L.geoJSON(f, { style: STYLE[k] || { color: "#ccc", weight: 1, fillOpacity: 0.1 } });
+  if (f.properties.name) layer.bindTooltip(esc(f.properties.name));
+  return layer;
+}
+
+function drawCourse() {
+  // One layer group per hole (a hazard shared by two holes appears in both), plus the whole course.
+  state.groups = {};
+  state.all = L.featureGroup();
+  for (const f of state.data.geojson.features) {
+    const whole = makeLayer(f);
+    if (!whole) continue;
+    state.all.addLayer(whole);
+    for (const ref of f.properties.holes) (state.groups[ref] ||= L.featureGroup()).addLayer(makeLayer(f));
+  }
+}
+
+function fitHole(ref) {
+  const h = state.data.holes.find((x) => x.ref === ref);
+  const g = state.groups[ref];
+  if (!map._loaded && g) map.fitBounds(g.getBounds());  // rotation needs a view first
+  if (h && h.bearing_deg != null && map.setBearing) map.setBearing(-h.bearing_deg);  // CSS rotation is clockwise
+  if (g && g.getLayers().length) map.fitBounds(g.getBounds(), { padding: [40, 40], maxZoom: 19 });
+}
+
+function selectHole(ref) {
+  state.hole = ref; clearBall(false);
+  document.querySelectorAll("#holes button").forEach((b) => b.classList.toggle("on", b.dataset.ref === ref));
+  document.querySelector(`#strip button[data-ref="${CSS.escape(ref)}"]`)?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+  featureLayer.clearLayers();
+  if (state.groups[ref]) featureLayer.addLayer(state.groups[ref]);
+  fitHole(ref);
+  updateCtx();
+  loadOverview(ref);
+}
+
+function showCourse() {
+  state.hole = null; clearBall(false);
+  document.querySelectorAll("#holes button").forEach((b) => b.classList.toggle("on", b.dataset.ref === "all"));
+  featureLayer.clearLayers();
+  featureLayer.addLayer(state.all);
+  if (map.setBearing) map.setBearing(0);
+  map.fitBounds(state.all.getBounds(), { padding: [20, 20] });
+  updateCtx();
+  $("#info").innerHTML = `<p class="muted">Pick a hole to play it hole by hole.</p>`;
+}
+
+function stepHole(delta) {
+  const refs = state.data.holes.map((h) => h.ref);
+  const i = refs.indexOf(state.hole);
+  selectHole(refs[i < 0 ? 0 : (i + delta + refs.length) % refs.length]);
+}
+
+async function loadOverview(ref) {
+  $("#info").innerHTML = `<h2>Hole ${esc(ref)}</h2><p class="muted"><span class="spin"></span> Loading hole…</p>`;
+  try {
+    const h = await api(`/api/hole/${encodeURIComponent(ref)}`);
+    if (state.hole !== ref) return;
+    const g = h.green || {};
+    const legs = h.doglegs.length ? h.doglegs.map((d) => `<span class="chip">Dogleg ${d.direction} ${Math.round(d.turn_deg)}° at ${yd(d.from_start_yards)} yd</span>`).join("") : `<span class="chip">Straight</span>`;
+    $("#info").innerHTML = `
+      <h2>Hole ${esc(h.hole)} · Par ${esc(h.par ?? "?")}${h.handicap ? ` · HCP ${esc(h.handicap)}` : ""}${h.competition ? ` <span class="comp">Competition</span>` : ""}</h2>
+      <div class="muted">${esc(state.data.tee_set || "default")} tees · card ${yd(h.card_yards)} yd</div>
+      <div class="row"><span class="chip">Pin ${yd(h.to_pin_yards)}</span><span class="chip">Green ${yd(g.front_yards)} / ${yd(g.center_yards)} / ${yd(g.back_yards)}</span>
+        ${h.elevation_tee_to_green_ft != null ? `<span class="chip">Elev ${sgn(h.elevation_tee_to_green_ft)} ft</span>` : ""}${legs}</div>
+      ${hazardTable(h.hazards_from_tee, "Hazards from the tee")}
+      ${(h.data_warnings || []).map((w) => `<div class="note">Map: ${esc(w)}</div>`).join("")}
+      <p class="muted" style="margin-top:8px">${TAP} the map to place your ball, or get the numbers from the tee.</p>
+      <div class="btns"><button class="btn primary" id="fromtee">From the tee</button>${locateButton()}</div>`;
+    $("#fromtee").onclick = () => shot(null);
+    wireLocate();
+  } catch (e) {
+    $("#info").innerHTML = `<h2>Hole ${esc(ref)}</h2><p class="err">${esc(e.message)}</p>`;
+  }
+}
+
+function hazardTable(list, title) {
+  if (!list || !list.length) return `<div class="muted" style="margin-top:6px">${title}: none mapped.</div>`;
+  return `<div style="margin-top:6px"><b>${title}</b><table class="hz">${list.map((z) =>
+    `<tr><td>${esc(z.name || z.kind)}</td><td>${esc(z.side)}</td><td>${yd(z.front_yards)}–${yd(z.back_yards)} yd</td><td class="muted">${z.side === "crosses" ? "crosses" : yd(z.nearest_lateral_yards) + " off line"}</td></tr>`).join("")}</table></div>`;
+}
+
+function clearBall(reload = true) {
+  shotLayer.clearLayers(); aimLayer.clearLayers(); state.ball = null; updateCtx();
+  if (reload && state.hole) loadOverview(state.hole);
+}
+
+// ---- phone GPS: put the ball where the golfer is standing ----
+function rulesButton() { return state.data?.rules ? `<button class="btn" id="rules">Rules help here</button>` : ""; }
+function locateButton() { return canLocate ? `<button class="btn" id="locate">Use my location</button>` : ""; }
+function wireLocate() {
+  const b = $("#locate");
+  if (!b) return;
+  b.onclick = () => {
+    b.disabled = true; b.innerHTML = `<span class="spin"></span> Finding you…`;
+    navigator.geolocation.getCurrentPosition((pos) => {
+      const ll = L.latLng(pos.coords.latitude, pos.coords.longitude);
+      const g = state.groups[state.hole];
+      const far = g ? map.distance(ll, g.getBounds().getCenter()) : 0;
+      if (far > 1500) {
+        b.disabled = false; b.textContent = "Use my location";
+        b.insertAdjacentHTML("afterend", `<div class="note" style="width:100%">You're ${(far / 1609).toFixed(1)} miles from this hole, so your location wasn't used.</div>`);
+        return;
+      }
+      state.ball = { lat: ll.lat, lon: ll.lng };
+      shot(state.ball);
+    }, (err) => {
+      b.disabled = false; b.textContent = "Use my location";
+      b.insertAdjacentHTML("afterend", `<div class="note" style="width:100%">Couldn't get your location: ${esc(err.message)}</div>`);
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 });
+  };
+}
+
+// ---- phone bottom sheet: Shot / Caddie tabs, tap ⌃ to make it taller ----
+function setTab(tab) {
+  const aside = document.querySelector("aside");
+  aside.dataset.tab = tab;
+  document.querySelectorAll(".tabs [data-tab]").forEach((b) => {
+    b.classList.toggle("on", b.dataset.tab === tab);
+    b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+  });
+  if (tab === "chat") { document.querySelector('.tabs [data-tab="chat"] .badge')?.remove(); activeLog().scrollTop = activeLog().scrollHeight; }
+}
+document.querySelectorAll(".tabs [data-tab]").forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+$("#grow").onclick = () => {
+  const aside = document.querySelector("aside");
+  const big = aside.classList.toggle("tall");
+  $("#grow").textContent = big ? "⌄" : "⌃";
+  $("#grow").setAttribute("aria-expanded", String(big));
+  $("#grow").setAttribute("aria-label", big ? "Shrink panel" : "Expand panel");
+};
+document.querySelector("aside").addEventListener("transitionend", (e) => {
+  if (e.propertyName !== "height") return;
+  map.invalidateSize();
+  if (state.hole && !state.ball) fitHole(state.hole);
+});
+
+// ---- desktop: drag the panel's left edge to resize it (remembered between visits) ----
+const SIDE_DEFAULT = 400, SIDE_MIN = 320;
+const sideMax = () => Math.max(SIDE_MIN, Math.min(window.innerWidth - 320, window.innerWidth * 0.75));  // keep some map
+let sideWant = Number(localStorage.getItem("caddie.sideWidth")) || SIDE_DEFAULT;  // the golfer's choice
+let sideW = sideWant;  // what fits this window (a narrow window squeezes it; a wider one gives it back)
+let sideFrame = 0;
+function setSide(w, save = true) {
+  sideWant = Math.max(SIDE_MIN, Math.min(sideMax(), w));
+  fitSide();
+  if (save) localStorage.setItem("caddie.sideWidth", String(sideW));
+}
+function fitSide() {
+  sideW = Math.round(Math.min(sideMax(), Math.max(SIDE_MIN, sideWant)));
+  document.querySelector("main").style.setProperty("--side-w", sideW + "px");
+  const r = $("#resizer");
+  r.setAttribute("aria-valuenow", String(sideW));
+  r.setAttribute("aria-valuemin", String(SIDE_MIN));
+  r.setAttribute("aria-valuemax", String(Math.round(sideMax())));
+  cancelAnimationFrame(sideFrame);
+  sideFrame = requestAnimationFrame(() => map.invalidateSize());
+}
+fitSide();
+$("#resizer").addEventListener("pointerdown", (e) => {
+  if (narrow.matches || e.button !== 0) return;
+  e.preventDefault();
+  const r = e.currentTarget;
+  r.setPointerCapture(e.pointerId);
+  document.body.classList.add("resizing");
+  const move = (ev) => setSide(window.innerWidth - ev.clientX, false);
+  const up = () => {
+    r.removeEventListener("pointermove", move);
+    document.body.classList.remove("resizing");
+    setSide(sideW);
+  };
+  r.addEventListener("pointermove", move);
+  r.addEventListener("pointerup", up, { once: true });
+  r.addEventListener("pointercancel", up, { once: true });
+});
+$("#resizer").addEventListener("keydown", (e) => {
+  const step = e.shiftKey ? 80 : 20;
+  const to = { ArrowLeft: sideW + step, ArrowRight: sideW - step, Home: SIDE_MIN, End: sideMax() }[e.key];
+  if (to === undefined) return;
+  e.preventDefault();
+  setSide(to);
+});
+$("#resizer").addEventListener("dblclick", () => setSide(SIDE_DEFAULT));
+window.addEventListener("resize", () => { if (!narrow.matches) fitSide(); });
+
+// ---- tracing trees / OB / water / bunkers the map is missing ----
+const draw = { kind: null, pts: [], layer: L.layerGroup().addTo(map) };
+const KINDS = { trees: "Trees", water: "Water", bunker: "Bunker" };
+const DrawBar = L.Control.extend({
+  onAdd() {
+    const div = L.DomUtil.create("div", "drawbar");
+    L.DomEvent.disableClickPropagation(div);
+    // Every button re-renders the bar, which detaches the clicked button before the click reaches the
+    // map. Leaflet 1.9 then can't see that the click came from this control and counts it as a map
+    // click (a stray corner where the button was). Stop clicks here outright.
+    L.DomEvent.on(div, "click", L.DomEvent.stopPropagation);
+    this.div = div; this.render();
+    return div;
+  },
+  render() {
+    // Button actions redraw this bar, so run them after the click has finished (see fromControl).
+    const act = (fn) => (ev) => { ev.preventDefault(); ev.stopPropagation(); setTimeout(fn, 0); };
+    if (!draw.kind && narrow.matches && !draw.open) {  // phones: one small button until needed
+      this.div.innerHTML = `<button id="dopen">Trace…</button>`;
+      this.div.querySelector("#dopen").onclick = act(() => { draw.open = true; this.render(); });
+    } else if (!draw.kind) {
+      this.div.innerHTML = `<span class="muted">Trace:</span>` + Object.entries(KINDS).map(([k, v]) => `<button data-k="${k}">${v}</button>`).join("")
+        + (narrow.matches ? `<button id="dclose" aria-label="Close">✕</button>` : "");
+      this.div.querySelectorAll("button[data-k]").forEach((b) => (b.onclick = act(() => startDraw(b.dataset.k))));
+      this.div.querySelector("#dclose")?.addEventListener("click", act(() => { draw.open = false; this.render(); }));
+    } else {
+      this.div.innerHTML = `<span>${TAP} the corners of the <b>${KINDS[draw.kind].toLowerCase()}</b> area (${draw.pts.length})</span>
+        <button class="on" id="dfin" ${draw.pts.length < 3 ? "disabled" : ""}>Finish</button><button id="dundo">Undo</button><button id="dcancel">Cancel</button>`;
+      this.div.querySelector("#dfin").onclick = act(finishDraw);
+      this.div.querySelector("#dundo").onclick = act(() => { draw.pts.pop(); preview(); });
+      this.div.querySelector("#dcancel").onclick = act(stopDraw);
+    }
+  },
+});
+const drawBar = new DrawBar({ position: "topright" }).addTo(map);
+
+function startDraw(kind) { draw.kind = kind; draw.pts = []; preview(); }
+function stopDraw() { draw.kind = null; draw.pts = []; draw.open = false; draw.layer.clearLayers(); drawBar.render(); }
+function preview() {
+  draw.layer.clearLayers();
+  if (draw.pts.length) {
+    (draw.pts.length >= 3 ? L.polygon(draw.pts, { color: "#ff4081", weight: 2, fillOpacity: 0.15, interactive: false })
+      : L.polyline(draw.pts, { color: "#ff4081", weight: 2, interactive: false })).addTo(draw.layer);
+    draw.pts.forEach((p) => L.circleMarker(p, { radius: 3, color: "#ff4081", interactive: false }).addTo(draw.layer));
+  }
+  drawBar.render();
+}
+async function finishDraw() {
+  if (draw.pts.length < 3) return;
+  const kind = draw.kind, polygon = draw.pts.map((p) => [p.lat, p.lng]);
+  try {
+    await api("/api/features", { kind, polygon });
+    stopDraw();
+    await reloadCourse();
+  } catch (e) { alert(`Couldn't save: ${e.message}`); }
+}
+async function deleteTraced(id, kind) {
+  if (draw.kind || !confirm(`Delete this traced ${kind.replace(/_/g, " ")} area?`)) return;
+  try { await api("/api/features/delete", { id }); await reloadCourse(); } catch (e) { alert(`Couldn't delete: ${e.message}`); }
+}
+async function reloadCourse() {
+  // Same view and hole; new features (and hazards, aim) from the rebuilt course.
+  state.data = await api("/api/course");
+  drawCourse();
+  featureLayer.clearLayers();
+  featureLayer.addLayer(state.hole ? state.groups[state.hole] || L.featureGroup() : state.all);
+  if (state.hole) state.ball ? shot(state.ball) : loadOverview(state.hole);
+}
+
+// True when a map "click" really came from a control on top of the map (the trace bar, zoom, layers).
+// The trace bar redraws itself on every button press, so the pressed button may already be detached
+// from the page by the time the click gets here: treat a detached target as a control click too.
+function fromControl(e) {
+  const t = e.originalEvent && e.originalEvent.target;
+  return !!t && (!t.isConnected || !!t.closest(".leaflet-control, .drawbar"));
+}
+
+map.on("click", (e) => {
+  if (fromControl(e)) return;
+  if (draw.kind) { draw.pts.push(e.latlng); preview(); return; }
+  if (!state.hole) return;
+  state.ball = { lat: e.latlng.lat, lon: e.latlng.lng };
+  setTab("info");
+  shot(state.ball);
+});
+
+async function shot(ball) {
+  const ref = state.hole;
+  shotLayer.clearLayers(); aimLayer.clearLayers();
+  if (ball) {
+    L.marker([ball.lat, ball.lon], { draggable: true }).addTo(shotLayer)
+      .on("dragend", (ev) => { const p = ev.target.getLatLng(); state.ball = { lat: p.lat, lon: p.lng }; shot(state.ball); });
+  }
+  updateCtx();
+  $("#info").innerHTML = `<h2>Hole ${esc(ref)}</h2><p class="muted"><span class="spin"></span> Working out the shot… a new spot can take ~20 s the first time (elevation lookup).</p>`;
+  try {
+    const s = await api("/api/shot", { hole: ref, lat: ball?.lat ?? null, lon: ball?.lon ?? null });
+    if (state.hole !== ref) return;
+    if (s.competition) return competitionShot(s, ref, ball);
+    const p = s.plays_like, c = s.club, g = s.green || {};
+    const pin = state.data.geojson.features.find((f) => f.properties.kind === "pin" && f.properties.ref === ref);
+    if (ball && pin) {
+      const [lon, lat] = pin.geometry.coordinates;
+      L.polyline([[ball.lat, ball.lon], [lat, lon]], { color: "#ffeb3b", weight: 2, dashArray: "4 6" })
+        .bindTooltip(`${yd(p.actual_yards)} yd · plays ${yd(p.plays_like_yards)}`, { permanent: true, className: "yd", direction: "center" })
+        .addTo(shotLayer);
+    }
+    const nb = [c.shorter && `${esc(c.shorter)} ↓`, c.longer && `${esc(c.longer)} ↑`].filter(Boolean).join(" · ");
+    $("#info").innerHTML = `
+      <h2>Hole ${esc(s.hole)} · Par ${esc(s.par ?? "?")} <span class="muted" style="font-weight:400;font-size:13px">from ${s.position === "tee" ? "the tee" : "your ball"}</span></h2>
+      <div class="row" style="align-items:flex-end;gap:18px">
+        <div><div class="muted">Plays like</div><div class="big">${yd(p.plays_like_yards)}</div><div class="muted">actual ${yd(p.actual_yards)}</div></div>
+        <div><div class="club">${esc(c.club)}${c.out_of_range ? "+" : ""}</div><div class="muted">carry ${yd(c.carry_yards)} (${sgn(c.margin_yards)})</div><div class="muted">${nb}</div></div>
+      </div>
+      <div class="row"><span class="chip">Elevation ${sgn(p.elevation_yards)} (${sgn(p.elevation_change_ft)} ft)</span><span class="chip">Wind ${sgn(p.wind_yards)} (${sgn(p.headwind_mph)} mph head)</span>
+        <span class="chip">Air ${sgn(p.air_yards)}</span><span class="chip">Cross ${sgn(s.crosswind_mph)} mph ${s.crosswind_mph > 0 ? "→" : s.crosswind_mph < 0 ? "←" : ""}</span></div>
+      <div class="row"><span class="chip">Green ${yd(g.front_yards)} / ${yd(g.center_yards)} / ${yd(g.back_yards)}</span>
+        <span class="chip">${esc(s.where.side.replace("_", " "))}${s.where.side !== "on_line" ? ` ${yd(Math.abs(s.where.offset_yards))} yd` : ""}</span></div>
+      ${hazardTable(s.hazards, "Hazards on the line")}
+      ${s.notes.map((n) => `<div class="note">${esc(n)}</div>`).join("")}
+      <div id="aimbox" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line)"><span class="spin"></span> <span class="muted">Finding the best target…</span></div>
+      <div class="btns"><button class="btn" id="back">Hole overview</button>${ball ? `<button class="btn" id="ask">Ask the caddie about this shot</button>` : ""}${rulesButton()}${locateButton()}</div>`;
+    $("#back").onclick = () => clearBall(true);
+    if (ball) $("#ask").onclick = () => { setTab("chat"); setMode("caddie"); send("What's the play from here?"); };
+    if ($("#rules")) $("#rules").onclick = rulesHere;
+    wireLocate();
+    loadAim(ref, ball);
+  } catch (e) {
+    $("#info").innerHTML = `<h2>Hole ${esc(ref)}</h2><p class="err">${esc(e.message)}</p><div class="btns"><button class="btn" id="back">Hole overview</button></div>`;
+    $("#back").onclick = () => clearBall(true);
+  }
+}
+
+// Competition round (Rule 4.3): what a rangefinder shows, nothing worked out from it.
+function competitionShot(s, ref, ball) {
+  const g = s.green || {}, w = s.where;
+  const pin = state.data.geojson.features.find((f) => f.properties.kind === "pin" && f.properties.ref === ref);
+  if (ball && pin) {
+    const [lon, lat] = pin.geometry.coordinates;
+    L.polyline([[ball.lat, ball.lon], [lat, lon]], { color: "#ffeb3b", weight: 2, dashArray: "4 6" })
+      .bindTooltip(`${yd(w.to_pin_yards)} yd`, { permanent: true, className: "yd", direction: "center" }).addTo(shotLayer);
+  }
+  $("#info").innerHTML = `
+    <h2>Hole ${esc(s.hole)} · Par ${esc(s.par ?? "?")} <span class="comp">Competition</span> <span class="muted" style="font-weight:400;font-size:13px">from ${s.position === "tee" ? "the tee" : "your ball"}</span></h2>
+    <div class="row" style="align-items:flex-end;gap:18px"><div><div class="muted">To the pin</div><div class="big">${yd(w.to_pin_yards)}</div></div></div>
+    <div class="row"><span class="chip">Green ${yd(g.front_yards)} / ${yd(g.center_yards)} / ${yd(g.back_yards)}</span>
+      <span class="chip">${esc(w.side.replace("_", " "))}${w.side !== "on_line" ? ` ${yd(Math.abs(w.offset_yards))} yd` : ""}</span></div>
+    ${hazardTable(s.hazards, "Hazards on the line")}
+    <div class="muted" style="font-size:12.5px;margin-top:6px">Distances only: no plays-like, club or aim in a competition round (Rule 4.3).</div>
+    <div class="btns"><button class="btn" id="back">Hole overview</button>${rulesButton()}${locateButton()}</div>`;
+  $("#back").onclick = () => clearBall(true);
+  if ($("#rules")) $("#rules").onclick = rulesHere;
+  wireLocate();
+}
+
+function startPoint(ref, ball) {
+  if (ball) return [ball.lat, ball.lon];
+  const tee = state.data.geojson.features.find((f) => f.properties.kind === "tee_set" && f.properties.ref === ref && f.properties.tee_set === state.data.tee_set);
+  const line = state.data.geojson.features.find((f) => f.properties.kind === "hole" && f.properties.ref === ref);
+  const c = tee ? tee.geometry.coordinates : line.geometry.coordinates[0];
+  return [c[1], c[0]];
+}
+
+const pct = (v) => `${Math.round(v * 100)}%`;
+
+async function loadAim(ref, ball) {
+  try {
+    const r = await api("/api/aim", { hole: ref, lat: ball?.lat ?? null, lon: ball?.lon ?? null });
+    if (state.hole !== ref || !$("#aimbox")) return;
+    const a = r.aim, e = r._ellipses;
+    aimLayer.clearLayers();
+    L.polygon(e["2sd"], { color: "#ffeb3b", weight: 1, fillOpacity: 0.08, dashArray: "3 4", interactive: false }).addTo(aimLayer);
+    L.polygon(e["1sd"], { color: "#ffeb3b", weight: 1.5, fillOpacity: 0.15, interactive: false }).addTo(aimLayer);
+    L.polyline([startPoint(ref, ball), [a.aim_lat, a.aim_lon]], { color: "#00e5ff", weight: 2 }).addTo(aimLayer);
+    L.circleMarker([a.aim_lat, a.aim_lon], { radius: 7, color: "#00e5ff", weight: 3, fill: false }).addTo(aimLayer)
+      .bindTooltip(`Aim · ${esc(r.club.club)}`, { permanent: true, direction: "right", className: "yd" });
+    const where = a.mode === "approach"
+      ? (a.aim_offset_from_pin_yards < 2 ? "at the pin" : `${yd(a.aim_offset_from_pin_yards)} yd from the pin, ${a.aim_side_of_line.replace("_", " ")} of the line`)
+      : `${yd(a.distance_yards)} yd out, ${a.aim_side_of_line === "on_line" ? "on the hole line" : `${yd(Math.abs(a.aim_lateral_yards))} yd ${a.aim_side_of_line} of the hole line`}`;
+    const odds = Object.entries(a.outcomes).filter(([, v]) => v >= 0.01).sort((x, y) => y[1] - x[1])
+      .map(([k, v]) => `<span class="chip">${esc(k.replace(/_/g, " "))} ${pct(v)}</span>`).join("");
+    const saved = a.baseline_cost - a.expected_cost;
+    $("#aimbox").innerHTML = `
+      <div><b>Aim:</b> <span class="club" style="font-size:16px">${esc(r.club.club)}</span> ${where}
+        <span class="muted">(plays ${yd(r.plays_like_to_aim.plays_like_yards)})</span></div>
+      <div class="row">${odds}</div>
+      <div class="muted" style="font-size:12.5px">${saved > 0.005 ? `About ${saved.toFixed(2)} strokes better on average than ${esc(a.baseline)}.` : `No better than ${esc(a.baseline)}: that's the play.`}
+        Yellow rings: where ~40% and ~85% of shots finish (spread ${yd(a.side_sd_yards)} yd side, ${yd(a.long_sd_yards)} yd long/short, ${a.dispersion_source === "default" ? "default" : "from your profile"}).</div>
+      ${r.notes.filter((n) => !n.startsWith("no dispersion data for")).map((n) => `<div class="note">${esc(n)}</div>`).join("")}`;
+  } catch (err) {
+    if ($("#aimbox")) $("#aimbox").innerHTML = `<span class="err">Aim: ${esc(err.message)}</span>`;
+  }
+}
+
+// ---- course switcher: click the course name ----
+function setupCourseMenu(d) {
+  const btn = $("#coursebtn"), menu = $("#coursemenu");
+  if (!d.courses || d.courses.length < 2) return;
+  btn.disabled = false;
+  btn.title = "Switch course";
+  const tick = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  menu.innerHTML = `<div class="label">Course</div>` + d.courses.map((c) => `
+    <button role="menuitemradio" aria-checked="${c.config === d.config}" data-config="${esc(c.config)}">
+      <span class="tick">${c.config === d.config ? tick : ""}</span>
+      <span class="nm">${esc(c.name)}</span>
+      <span class="pl">${esc([c.place, c.tee_set && `${c.tee_set} tees`].filter(Boolean).join(" · "))}</span>
+    </button>`).join("");
+  const items = [...menu.querySelectorAll("button")];
+  const open = (show) => {
+    menu.hidden = !show;
+    btn.setAttribute("aria-expanded", String(show));
+    if (show) (items.find((b) => b.getAttribute("aria-checked") === "true") || items[0]).focus();
+  };
+  btn.onclick = () => open(menu.hidden);
+  document.addEventListener("click", (e) => { if (!menu.hidden && !e.target.closest(".coursebox")) open(false); });
+  menu.addEventListener("keydown", (e) => {
+    const i = items.indexOf(document.activeElement);
+    if (e.key === "Escape") { open(false); btn.focus(); }
+    if (e.key === "ArrowDown") { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+    if (e.key === "ArrowUp") { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+  });
+  items.forEach((item) => (item.onclick = async () => {
+    if (item.dataset.config === d.config) { open(false); return; }
+    items.forEach((b) => (b.disabled = true));
+    item.querySelector(".tick").innerHTML = `<span class="spin"></span>`;
+    item.querySelector(".pl").textContent = "Loading… the first time takes about 20 s (elevation map)";
+    try { await api("/api/select", { config: item.dataset.config }); location.reload(); }
+    catch (e) { item.querySelector(".pl").innerHTML = `<span class="err">${esc(e.message)}</span>`; items.forEach((b) => (b.disabled = false)); }
+  }));
+}
+
+function updateCtx() {
+  const bits = [];
+  if (state.hole) bits.push(`Hole ${state.hole}`);
+  if (state.ball) bits.push(state.mode === "rules" ? `ball marked: its lie goes with your question`
+    : `ball marked on the map (sent with your message)`);
+  $("#ctx").textContent = bits.join(" · ");
+}
+
+function addMsg(who, html, log = $("#log")) {
+  const d = document.createElement("div");
+  d.className = `msg ${who}`; d.innerHTML = html;
+  log.appendChild(d); log.scrollTop = log.scrollHeight;
+  return d;
+}
+
+// ---- Rules official: the Rules of Golf assistant, told the hole and the lie from the map ----
+function setMode(mode) {
+  state.mode = mode;
+  $("#chat").dataset.mode = mode;
+  document.querySelectorAll(".seg [data-mode]").forEach((b) => {
+    b.classList.toggle("on", b.dataset.mode === mode);
+    b.setAttribute("aria-selected", String(b.dataset.mode === mode));
+  });
+  const r = state.data?.rules;
+  $("#chatname").textContent = mode === "rules" ? (r ? r.name : "Rules (off)")
+    : (state.data?.chat ? state.data.chat : "chat off");
+  $("#input").placeholder = mode === "rules"
+    ? (TAP === "Tap" ? "Ask a Rules question…" : "Ask a Rules question… (Enter to send)")
+    : (TAP === "Tap" ? "Ask the caddie…" : "Ask the caddie… (Enter to send)");
+  if (mode === "rules" && !$("#rlog").children.length) rulesHello();
+  updateCtx();
+  activeLog().scrollTop = activeLog().scrollHeight;
+}
+document.querySelectorAll(".seg [data-mode]").forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+
+function rulesHello() {
+  const r = state.data?.rules;
+  if (!r) { addMsg("caddie", `<span class="err">The rules assistant is off (--rules-model none).</span>`, $("#rlog")); return; }
+  if (!r.ready) { addMsg("caddie", `<span class="err">${esc(r.error)}</span>`, $("#rlog")); return; }
+  addMsg("caddie", md(`Ask me about the Rules of Golf (${r.edition} edition). I'll use the hole you're on and, if you mark your ball on the map, what it's lying in. For example **"my ball is in the water, what are my options?"** or **"can I move this rake?"**`), $("#rlog"));
+}
+
+const RULE_LABEL = (id) => id.startsWith("def:") ? `Definition: ${id.slice(4).replace(/-/g, " ")}`
+  : id.startsWith("interp:") ? `Interpretation ${id.slice(7)}` : `Rule ${id}`;
+
+function showRules(el, r) {
+  const a = r.answer || {};
+  let html = `<div class="rules">`;
+  if (r.lie) html += `<div class="sit">Hole ${esc(state.hole)} · ball ${esc(r.lie.detail)} (from the map)</div>`;
+  html += md(a.answer || "(no answer)");
+  for (const o of a.options || []) {
+    html += `<div class="opt"><b>${esc(o.name)}</b>${md(o.procedure)}<span class="pen">${esc(o.penalty)}</span></div>`;
+  }
+  if (a.penalty && !(a.options || []).length) html += `<p class="pen">Penalty: ${esc(a.penalty)}</p>`;
+  if ((a.caveats || []).length) html += `<ul>${a.caveats.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>`;
+  if (a.clarifying_question) html += `<p class="ask">${esc(a.clarifying_question)}</p>`;
+  if (a.confidence === "low") html += `<p class="note">Low confidence: check with a referee or the Committee.</p>`;
+  const cited = (r.sources || []).filter((s) => s.cited);
+  if (cited.length) {
+    html += `<div class="cites">${cited.map((s) => `<span class="chip" title="${esc(s.breadcrumb)}">${esc(RULE_LABEL(s.id))}</span>`).join("")}</div>`;
+    html += `<details><summary>Read the Rule text</summary>${cited.map((s) =>
+      `<div class="src"><b>${esc(RULE_LABEL(s.id))} · ${esc(s.title)}</b>${esc(s.text || "")}${s.text && s.text.length >= 900 ? "…" : ""}</div>`).join("")}</details>`;
+  }
+  el.innerHTML = html + `</div>`;
+}
+
+async function sendRules(text) {
+  const log = $("#rlog");
+  addMsg("user", esc(text), log);
+  const pending = addMsg("caddie", `<span class="spin"></span> <span class="muted">Looking it up in the Rules…</span>`, log);
+  try {
+    showRules(pending, await api("/api/rules", { message: text, hole: state.hole, ball: state.ball }));
+  } catch (e) {
+    pending.innerHTML = `<span class="err">${esc(e.message)}</span>`;
+  } finally { log.scrollTop = log.scrollHeight; }
+}
+
+// From the Shot panel: switch to the Rules official, with the ball's spot already known.
+function rulesHere() {
+  setTab("chat");
+  setMode("rules");
+  $("#input").focus();
+}
+
+let busy = false;
+async function send(text) {
+  text = text.trim();
+  if (!text || busy) return;
+  if (state.mode === "rules") {
+    busy = true;
+    try { await sendRules(text); } finally { busy = false; }
+    return;
+  }
+  if (!state.data.chat) { addMsg("caddie", `<span class="err">Chat is off: no Claude Code CLI or API key found.</span>`); return; }
+  busy = true;
+  const context = state.hole && !/\b(hole|on)\s*\d+/i.test(text) ? ` (I'm on hole ${state.hole}.)` : "";
+  addMsg("user", esc(text));
+  const pending = addMsg("caddie", `<span class="spin"></span> <span class="muted">Thinking…</span>`);
+  try {
+    const r = await api("/api/chat", { message: text + context, hole: state.hole, ball: state.ball });
+    showReply(pending, r);
+    const tab = document.querySelector('.tabs [data-tab="chat"]');
+    if (narrow.matches && document.querySelector("aside").dataset.tab !== "chat" && !tab.querySelector(".badge")) tab.insertAdjacentHTML("beforeend", `<span class="badge" aria-label="new reply"></span>`);
+  } catch (e) {
+    pending.innerHTML = `<span class="err">${esc(e.message)}</span>`;
+  } finally { busy = false; $("#log").scrollTop = $("#log").scrollHeight; }
+}
+
+// The shot at a glance: club and play, the aim, the caddie's line, then keep in mind / why / avoid.
+// `pre`: anything the caddie said before the plan ("I couldn't find a safer play.").
+function cardHtml(c, pre = "", error = null) {
+  const list = (cls, title, items) => items.length
+    ? `<div class="sec ${cls}"><div class="lbl">${title}</div><ul>${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
+  return `<div class="card">
+    ${pre ? `<p class="pre">${esc(pre)}</p>` : ""}
+    ${c.plan ? `<span class="tag">Plan · waiting for your OK</span>` : ""}
+    <div class="top"><span class="clubname">${esc(c.club)}</span>${c.play_label ? `<span class="play ${esc(c.play)}">${esc(c.play_label)}</span>` : ""}</div>
+    <div class="aim"><span class="lbl">Aim</span><span>${esc(c.aim)}</span></div>
+    ${c.summary ? `<p class="say">${esc(c.summary)}</p>` : ""}
+    ${list("keep", "Keep in mind", c.keep_in_mind)}
+    ${list("why", "Why", c.why)}
+    ${c.avoid ? `<div class="avoid"><b>Avoid:</b> ${esc(c.avoid)}</div>` : ""}
+    ${error ? `<div class="foot muted">The caddie's own words didn't come through, so this is the plan as worked out.</div>` : ""}
+  </div>`;
+}
+
+// A caddie reply; with `plan`, the strategist's plan is waiting: approve it, change the club or ask for safer.
+function showReply(el, r) {
+  if (r.rules) { showRules(el, r.rules); el.querySelector(".rules").insertAdjacentHTML("afterbegin", `<div class="sit">Rules official, from the Rule book</div>`); return; }
+  el.innerHTML = r.card
+    ? cardHtml(r.card, r.card.plan ? (r.reply || "").split(/Plan: \*\*/)[0].trim() : "", r.error)
+    : md(r.reply || "(no reply)");
+  if (!r.plan) return;
+  const opts = r.plan.clubs.map((c) => `<option${c === r.plan.club ? " selected" : ""}>${esc(c)}</option>`).join("");
+  el.insertAdjacentHTML("beforeend", `<div class="plan">
+    <button class="btn primary" data-act="approve">Approve</button>
+    <select aria-label="Club">${opts}</select><button class="btn" data-act="club">Use this club</button>
+    <button class="btn" data-act="safer">Play safer</button>
+    <button class="btn" data-act="cancel">Skip</button></div>`);
+  el.querySelectorAll(".plan button").forEach((b) => (b.onclick = () => planAction(el, b.dataset.act, el.querySelector(".plan select").value)));
+}
+
+async function planAction(card, act, club) {
+  if (busy) return;
+  busy = true;
+  card.querySelectorAll(".plan button, .plan select").forEach((x) => (x.disabled = true));
+  const label = { approve: "Approved", club: `Use the ${club}`, safer: "Play safer", cancel: "Skip" }[act];
+  addMsg("user", esc(label));
+  const pending = addMsg("caddie", `<span class="spin"></span> <span class="muted">${act === "safer" ? "Rethinking…" : "Thinking…"}</span>`);
+  try {
+    showReply(pending, await api("/api/chat", { plan_action: act, club: act === "club" ? club : null }));
+  } catch (e) {
+    pending.innerHTML = `<span class="err">${esc(e.message)}</span>`;
+  } finally { busy = false; $("#log").scrollTop = $("#log").scrollHeight; }
+}
+
+async function setModes(change) {
+  // The note goes in right away, so it lands above any question asked while the switch is saving.
+  const note = addMsg("caddie", `<span class="spin"></span>`);
+  try {
+    state.data.modes = await api("/api/modes", change);
+  } catch (e) { note.innerHTML = `<span class="err">${esc(e.message)}</span>`; showModes(); return; }
+  showModes();
+  if ("competition" in change) {
+    note.innerHTML = md(state.data.modes.competition
+      ? "**Competition round.** Distances, the forecast and your own carries only: no plays-like, club or aim (Rule 4.3)."
+      : "Competition mode off: full advice again.");
+    if (state.hole) state.ball ? shot(state.ball) : loadOverview(state.hole);
+  } else {
+    note.innerHTML = md(state.data.modes.approve_plan
+      ? "I'll show you my plan first; approve it or change it before I explain it." : "Plan approval off.");
+  }
+}
+
+function showModes() {
+  const m = state.data.modes || {};
+  $("#modes").hidden = m.approve_plan == null;  // only the sequential caddie has these switches
+  $("#optApprove").checked = !!m.approve_plan;
+  $("#optComp").checked = !!m.competition;
+}
+$("#optApprove").onchange = (e) => setModes({ approve_plan: e.target.checked });
+$("#optComp").onchange = (e) => setModes({ competition: e.target.checked });
+
+$("#form").onsubmit = (e) => { e.preventDefault(); const t = $("#input").value; $("#input").value = ""; send(t); };
+$("#input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#form").requestSubmit(); } });
+$("#newchat").onclick = async () => {
+  if (state.mode === "rules") { $("#rlog").innerHTML = ""; rulesHello(); try { await api("/api/rules", { reset: true }); } catch {} return; }
+  $("#log").innerHTML = ""; try { await api("/api/chat", { reset: true }); } catch {}
+};
+
+(async () => {
+  try {
+    state.data = await api("/api/course");
+  } catch (e) { $("#subtitle").innerHTML = `<span class="err">${esc(e.message)}</span>`; return; }
+  const d = state.data;
+  $("#title").textContent = d.name || "Course";
+  setupCourseMenu(d);
+  $("#subtitle").textContent = `${d.player} · ${d.tee_set || "default"} tees`;
+  $("#chatname").textContent = d.chat ? d.chat : "chat off";
+  showModes();
+  const button = (label, title, onclick, ref) => {
+    const b = document.createElement("button");
+    b.textContent = label; b.title = title; b.onclick = onclick;
+    if (ref) b.dataset.ref = ref;
+    $("#strip").appendChild(b);
+  };
+  $("#prev").onclick = () => stepHole(-1);
+  $("#next").onclick = () => stepHole(1);
+  for (const h of d.holes) button(h.ref, `Par ${h.par ?? "?"}${h.card_yards ? `, ${h.card_yards} yd` : ""}`, () => selectHole(h.ref), h.ref);
+  button("Course", "Whole course", showCourse, "all");
+  document.addEventListener("keydown", (e) => {
+    if (e.target.closest("textarea, input")) return;
+    if (e.key === "ArrowRight") stepHole(1);
+    if (e.key === "ArrowLeft") stepHole(-1);
+  });
+  let lastWidth = innerWidth;  // refit on rotation or window resize, not when a phone keyboard opens
+  window.addEventListener("resize", () => {
+    if (Math.abs(innerWidth - lastWidth) < 40) return;
+    lastWidth = innerWidth;
+    drawBar.render();
+    if (state.hole) fitHole(state.hole);
+  });
+  setMode("caddie");
+  drawCourse();
+  selectHole(d.holes[0].ref);
+  addMsg("caddie", md(`Pick a hole, ${TAP.toLowerCase()} the map where your ball is, or just ask, e.g. **"what's the play on 3?"**`));
+})();
+</script>
+</body>
+</html>
