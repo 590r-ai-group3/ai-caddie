@@ -3,15 +3,39 @@
 Two golf tools in one Python project:
 
 1. **Rules assistant (RAG).** Ask *"My ball is in a penalty area next to a cart path, what are my options?"* and get an answer that cites the exact Rule (e.g. Rule 17.1d, Rule 16.1a(2)) and any relevant Official Interpretation.
-2. **AI caddie (hierarchical multi-agent).** A strategy agent asks a course agent, a conditions agent, a player agent and the rules agent for what it needs, then returns something like *"Hit 7-iron at the left edge of the green. It plays 161 into a 9 mph headwind; your miss is right and there's a bunker short-right."* with its reasoning and the numbers behind it.
+2. **AI caddie (sequential multi-agent).** Narrow agents in a fixed, code-run pipeline: an intake agent reads the golfer's question, code keeps the round state, runs the tools and writes a fact sheet, and a strategist (plus an optional writer) returns something like *"Hit 7-iron at the left edge of the green. It plays 161 into a 9 mph headwind; your miss is right and there's a bunker short-right."* Rules questions go to the Rules assistant as a Rules official. A single tool-calling agent is kept alongside as the baseline.
 
 **Core principle: LLMs reason and explain; code does the math.** Plays-like distance, wind components, altitude/temperature adjustment, geometry and dispersion are pure Python functions exposed to agents as tools. An LLM must never compute a yardage itself.
 
-> This README is a build spec. An AI coding agent should implement it milestone by milestone (see [Build plan](#build-plan)), meeting each milestone's acceptance criteria before moving on.
+> The sections from [Tech stack](#tech-stack) down are the original build spec. The caddie was built differently from that spec (a sequential pipeline instead of a hierarchical orchestrator with sub-agents), so the [Status](#status-whats-built) and [Architecture as built](#architecture-as-built) sections describe the code as it is; where they disagree with the spec, they win.
 
-## Status: what's built so far
+## Status: what's built
 
-The **AI caddie** (Part 2) has a working prototype, and the **rules assistant** (Part 1, from the `rules-rag-assistant` branch) is built and wired into the caddie's web UI as a Rules official the player can ask mid-round (`caddie-rules` branch, [below](#rules-official-in-the-caddie-caddie-rules-branch)). The core principle holds throughout: every yardage, elevation and wind number comes from code; the LLM picks tools, judges and explains.
+Both parts are built and merged: the **rules assistant** (Part 1) and the **AI caddie** (Part 2), with the caddie's **sequential pipeline** ([below](#sequential-multi-agent-caddie)) and the rules assistant wired into the caddie as a **Rules official** the player can ask mid-round ([below](#rules-official-in-the-caddie)). The core principle holds throughout: every yardage, elevation and wind number comes from code; the LLM reads the question, judges and explains.
+
+### Architecture as built
+
+```
+                  ┌───────────────────────────── web UI (map + chat, Caddie | Rules) ─┐
+                  │      /caddie (Claude Code)          pipeline / compare CLIs       │
+                  └──────────────┬───────────────────────────────┬──────────────────┘
+                                 ▼                               ▼
+          single agent (baseline)                      sequential pipeline (caddie/pipeline/)
+   [LLM + 5 tools + whole chat history]   [intake agent] ─▶ code: round state, tools per intent,
+                    │                       │ rules intent       fact sheet ─▶ [strategist] ─▶ (approve plan)
+                    │                       ▼                    ─▶ [writer] ─▶ code: number check ─▶ reply
+                    │               Rules official (caddie/rules_chat.py)
+                    │               lie from map ─▶ Rules RAG (rules/): hybrid retrieval ─▶ cited answer
+                    ▼                       │
+   tools (caddie/agent/tools.py): hole_overview, shot, aim, bag, conditions
+                    ▼
+   code: course (OSM) · elevation (USGS lidar) · weather (Open-Meteo) · plays-like · aim/dispersion · player
+```
+
+- **Agents only read, decide and write.** The intake agent fills a typed form, the strategist returns a typed `Decision`, the writer phrases it. Code picks the tools, keeps the round state and checks every number in the reply against the facts (`caddie/grounding.py`).
+- **Competition mode** (`caddie/competition.py`) strips the caddie down to what Rule 4.3a allows; the Rules official stays on.
+- **Models** are pluggable per run (`caddie/llm.py`): Ollama, the Anthropic API, or Claude Code on a subscription. The rules assistant has its own router (`llm/`, `config/models.yaml`).
+- **Tracing**: every design can send a trace per conversation to LangSmith (`caddie/tracing.py`, [below](#tracing-langsmith)).
 
 **Try it**
 
@@ -36,20 +60,20 @@ In Claude Code, opened at the repo root, `/caddie what's the play on 3?` runs th
 | M6 physics | Done, in different modules from the spec (below). Coefficients live in `PlaysLikeConfig` / `StrategyConfig`, not `config/physics.yaml`; mypy not run. |
 | M7 course data | Done for 2 courses (Cedar Hills, Augusta) including overrides, doglegs and hazards; spec asks for 3. |
 | M8 conditions + player | Done, plus 1 m USGS lidar elevation (the spec planned Open-Meteo elevation, which is too coarse for golf). |
-| M9 sub-agents | Built differently: one caddie with five tools instead of LLM sub-agents. |
-| M10 strategy | Mostly: aim recommender and caddie advice work. Missing: number-grounding guardrail, `--explain` trace, FastAPI. |
-| M11 caddie eval | Not started. |
+| M9 sub-agents | Built differently: five code tools shared by a single agent and a sequential pipeline of narrow agents (intake, strategist, writer), instead of course/conditions/player LLM sub-agents. |
+| M10 strategy | Done in the pipeline: aim recommender, typed `Decision`, number-grounding guardrail, `--explain` trace, LangSmith tracing, plan approval and competition mode. Missing: FastAPI caddie endpoints (the API serves `/rules/ask` only; the caddie runs through the web UI's own server). |
+| M11 caddie eval | Partly: the compare harness (`caddie/compare/`) scores club, position, grounding, time and tokens on 14 scenarios and a 12-question round (`data/eval/caddie_*.yaml`). The spec's 20+ frozen-OSM fixtures and aim-side check aren't built. |
 
 **Where it differs from the spec**
 
 - **Layout.** Physics is spread across `caddie/conditions/physics.py` (air density, wind at height), `caddie/plays_like.py` (plays-like and club choice) and `caddie/course/strategy.py` (dispersion and aim recommender), not a `caddie/physics/` package. Elevation is its own package, `caddie/elevation/`.
-- **Agents.** One caddie model with five tools (`hole_overview`, `shot`, `aim`, `bag`, `conditions`, in `caddie/agent/tools.py`) rather than course, conditions and player sub-agents. The tools already return typed, code-computed reports, so separate sub-agents haven't been needed yet. The rules assistant sits beside the caddie rather than inside it (below).
-- **Interfaces.** A local web UI (stdlib server + Leaflet) and the `/caddie` Claude Code command instead of Typer + FastAPI. The UI and phone layout were listed as out of scope for v1 but were built to make testing on real holes practical.
+- **Agents.** No course, conditions or player sub-agents: the five tools (`hole_overview`, `shot`, `aim`, `bag`, `conditions`, in `caddie/agent/tools.py`) already return typed, code-computed reports. Instead of a strategy agent orchestrating sub-agents, code orchestrates a fixed sequence of narrow agents (below); the single tool-calling agent is kept as the baseline. The rules assistant is reached as a Rules official from the UI and from the pipeline's `rules` intent rather than as an `ask_rules_agent` tool.
+- **Interfaces.** A local web UI (stdlib server + Leaflet), the `/caddie` Claude Code command and `python -m` CLIs for the pipeline and the comparison, instead of Typer + FastAPI. The UI and phone layout were listed as out of scope for v1 but were built to make testing on real holes practical.
 - **Player data.** `data/players/me.yaml` uses average 15-handicap amateur numbers (sources in the file) until real shot data exists.
 
-### Experiment: sequential multi-agent caddie (`caddie-sequential` branch)
+### Sequential multi-agent caddie
 
-Question: does splitting the caddie into several narrow agents beat one agent with all the tools, especially on a small **local** model? Both designs use the same five tools, prompts' rules and player data; only the shape differs.
+Code in `caddie/pipeline/` (runner, prompts, fact sheet, typed models) and `caddie/compare/` (the head-to-head harness). Question: does splitting the caddie into several narrow agents beat one agent with all the tools, especially on a small **local** model? Both designs use the same five tools, prompts' rules and player data; only the shape differs.
 
 ```
 single      user ─▶ [agent: 5 tools, whole chat history] ─▶ reply
@@ -122,9 +146,17 @@ What this shows:
 - **Thinking mode hurts here.** qwen3:8b with thinking on took 80–170 s per question and sometimes spent its whole 4k output budget reasoning and returned nothing, in every design (`evals/reports/first-pass/qwen3-8b-thinking.md`).
 - **qwen2.5:14b** narrowed the gap on club choice (single 75%, pipeline-2 92%) but the single agent was 2× slower and invented numbers in 4 of 16 replies, against 0 for both pipelines (`first-pass/qwen2.5-14b.md`).
 - Failures the runs found and fixed along the way (each has a test): slang "145 left" read as 145 yd left of the line, "go for it or lay up?" read as a new tee shot, a model doing "10 further back" itself and dropping the offset, the fact sheet naming two clubs, club names like "8 iron" not matching the bag's "8i" (fixed in the shared tools, so the single agent benefits too). Still open: "a little right" with no number becomes an invented offset in all three designs.
-- Not measured yet: Claude as the model (no API key on the test machine), repeated runs for variance, more courses.
+- Not measured yet: Claude through the API (the Claude runs above went through Claude Code), repeated runs for variance (`--repeat`), more courses.
 
-### Rules official in the caddie (`caddie-rules` branch)
+### Tracing (LangSmith)
+
+Off by default. Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` in `.env` (optionally `LANGSMITH_PROJECT`, default `ai-caddie`) and every design is traced: each compare-harness conversation is one titled trace (`<label> · <design> · <scenario>`) with a run per turn, and model calls, tool calls and pipeline stages nested under it. The Claude Code single agent passes the trace parent to the tool commands it runs, so those show up too. Tests never send traces.
+
+```bash
+LANGSMITH_TRACING=true uv run python -m ai_caddie.caddie.compare --no-think --label smoke
+```
+
+### Rules official in the caddie
 
 The web UI's chat panel has a **Caddie | Rules** switch. The Rules side is the RAG assistant (Part 1): hybrid retrieval over the Rule book, a cited answer with the player's options and penalties, and citations checked against the retrieved sources. The caddie adds the player's situation:
 
@@ -172,10 +204,10 @@ query_rewrite:   { provider: ollama, model: qwen2.5:14b }            # cheap, lo
 rules_answer:    { provider: anthropic, model: claude-sonnet-5-5, effort: medium }  # cited answers
 rules_answer_local: { provider: ollama, model: qwen2.5:14b }         # `caddie rules ask --local`
 eval_judge:      { provider: anthropic, model: claude-opus-5-5 }
-caddie_strategy: { provider: anthropic, model: claude-sonnet-5-5 }   # orchestrator (Part 2)
-caddie_subagent: { provider: ollama, model: qwen2.5:14b }            # course/conditions/player (Part 2)
 fallback:        { provider: anthropic, model: claude-haiku-5-5 }    # if Ollama is down
 ```
+
+As built, this file routes only the rules assistant (plus `pricing` for eval cost reports). The caddie's agents take a model per run instead (`--model ollama:NAME | anthropic:NAME | claude-code`, `--intake-model`, `--rules-model`; see `caddie/llm.py`).
 
 - `LLMClient` protocol: `chat(messages, tools=None, response_model=None) -> LLMResponse` and `embed(texts) -> list[list[float]]`.
 - Implementations: `AnthropicClient`, `OllamaClient`. `ModelRouter.for_task("rules_answer")` returns the right client.
@@ -186,43 +218,53 @@ fallback:        { provider: anthropic, model: claude-haiku-5-5 }    # if Ollama
 
 ## Repository layout
 
+As built (the spec's `caddie/physics/` and `caddie/agents/` packages don't exist; see [Status](#status-whats-built)):
+
 ```
 ai-caddie/
 ├── README.md
 ├── pyproject.toml
-├── .env.example                 # ANTHROPIC_API_KEY, OLLAMA_HOST
+├── .env.example                 # ANTHROPIC_API_KEY, OLLAMA_HOST, LANGSMITH_*
+├── .claude/skills/caddie/       # the /caddie Claude Code command (single agent)
 ├── config/
-│   ├── models.yaml              # model routing (above)
-│   └── physics.yaml             # tunable physics coefficients
+│   ├── models.yaml              # rules assistant model routing + pricing
+│   └── settings.yaml            # Rules sources and edition
 ├── data/
-│   ├── raw/                     # GITIGNORED: user-supplied Rules PDFs
-│   ├── processed/               # GITIGNORED: parsed chunks, Chroma DB, OSM cache
+│   ├── caddie.yaml              # course + player setup (Cedar Hills, default)
+│   ├── caddie-augusta.yaml      # Augusta National
+│   ├── courses/                 # per-course overrides (tees, doglegs, hazards)
+│   ├── players/me.yaml          # player profile (average 15-handicap numbers)
 │   ├── eval/rules_gold.jsonl    # gold Q&A set (questions + expected rule IDs, no rule text)
-│   ├── eval/caddie_scenarios/   # recorded scenario fixtures
-│   └── players/example.yaml     # sample player profile
+│   ├── eval/caddie_compare.yaml # 14 caddie scenarios, frozen weather
+│   ├── eval/caddie_round.yaml   # one 12-question conversation
+│   ├── raw/                     # GITIGNORED: user-supplied Rules PDFs
+│   └── processed/               # GITIGNORED: parsed chunks, indexes, OSM + elevation cache
 ├── src/ai_caddie/
-│   ├── config.py
-│   ├── llm/        base.py, anthropic_client.py, ollama_client.py, router.py
-│   ├── rules/
-│   │   ├── ingest/ parse_pdf.py, structure.py, chunk.py
-│   │   ├── index.py            # build Chroma + BM25 indexes
-│   │   ├── retrieve.py         # hybrid retrieval + rule-ID lookup + definition expansion
-│   │   ├── answer.py           # cited answer generation + citation validation
-│   │   ├── glossary.py         # golfer slang -> Rules terms
-│   │   ├── service.py          # wires indexes + models for CLI/API/evals
+│   ├── config.py, cli.py        # `caddie` command (rules ingest/ask/eval, doctor, serve)
+│   ├── api/main.py              # FastAPI: /rules/ask
+│   ├── llm/                     # rules assistant LLM layer: base, anthropic, ollama, router
+│   ├── rules/                   # Part 1 RAG
+│   │   ├── ingest/              # parse_pdf, structure, chunk, validate, pipeline
+│   │   ├── index.py, retrieve.py, answer.py, glossary.py, ids.py, models.py, service.py
 │   │   └── prompts/
-│   ├── caddie/
-│   │   ├── physics/  geometry.py, wind.py, plays_like.py, dispersion.py
-│   │   ├── course/   overpass.py, models.py, hole_builder.py, cache.py
-│   │   ├── conditions/ open_meteo.py
-│   │   ├── player/   profile.py
-│   │   └── agents/   base.py, course_agent.py, conditions_agent.py,
-│   │                 player_agent.py, rules_agent.py, strategy_agent.py
-│   ├── api/main.py
-│   └── cli.py
-├── src/ai_caddie/evals/  rules_eval.py (implemented), caddie_eval.py
-├── evals/reports/               # GITIGNORED: eval reports
-└── tests/  unit/, integration/
+│   ├── evals/rules_eval.py
+│   └── caddie/                  # Part 2
+│       ├── llm.py               # chat clients: Ollama, Anthropic API, Claude Code
+│       ├── agent/               # single agent: tools.py, loop.py, session.py, claude_code.py, cli.py
+│       ├── pipeline/            # sequential pipeline: runner.py, prompts.py, facts.py, models.py
+│       ├── compare/             # single vs pipeline-2 vs pipeline-3 harness + scorer
+│       ├── rules_chat.py        # Rules official: lie from the map + Rules RAG
+│       ├── competition.py       # Rule 4.3a competition mode
+│       ├── grounding.py         # number check + club spotting
+│       ├── tracing.py           # LangSmith spans (no-op when off)
+│       ├── plays_like.py        # plays-like distance and club choice
+│       ├── course/              # overpass, hole_builder, models, cache, strategy (aim/dispersion), ...
+│       ├── conditions/          # weather (Open-Meteo), air physics
+│       ├── elevation/           # USGS 3DEP lidar grid with fallbacks
+│       ├── player/              # profile models
+│       └── ui/server.py         # web UI (map + chat, phone mode)
+├── evals/reports/               # caddie compare summaries (.md, kept); JSON transcripts and rules reports gitignored
+└── tests/  unit/, integration/, fixtures/
 ```
 
 ---
@@ -294,7 +336,9 @@ Metrics (written to `evals/reports/<timestamp>.md` and `.json`):
 
 ---
 
-## Part 2: AI caddie (hierarchical multi-agent)
+## Part 2: AI caddie (original spec: hierarchical multi-agent)
+
+> This is the original design. The caddie was built as a sequential pipeline with code orchestration instead; see [Architecture as built](#architecture-as-built) and [Sequential multi-agent caddie](#sequential-multi-agent-caddie) for why.
 
 ### 2.1 Architecture
 
@@ -427,4 +471,4 @@ Run `uv run caddie doctor` at any point: it checks each item below and prints th
 Tests: `uv run pytest` (unit, offline), `uv run pytest -m integration` (live Ollama/Claude).
 
 ## Out of scope for v1
-Web/mobile UI, live GPS, shot-log learning, putting/green-reading, multi-user accounts.
+Live GPS, shot-log learning, putting/green-reading, multi-user accounts. (A web UI with a phone layout was originally out of scope too, but was built for testing on real holes.)
