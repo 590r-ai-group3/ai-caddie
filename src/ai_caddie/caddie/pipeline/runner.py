@@ -13,6 +13,7 @@ the point on a local model with a short context window.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 import time
@@ -25,6 +26,7 @@ from pydantic import BaseModel, ValidationError
 from ..agent.tools import CaddieContext, run_tool
 from ..competition import DISTANCE_ONLY, NOTICE
 from ..grounding import allowed_numbers, club_mentions, ungrounded
+from ..lie import lie_bag
 from ..llm import ChatModel, ChatResult, LLMError, parse_json
 from ..tracing import _jsonable, span
 from . import prompts
@@ -92,6 +94,7 @@ class _Pending:
     base_facts: str = ""  # the fact sheet before any safer target was added
     weight: float = 1.0  # miss_weight of the target on the table
     aim: dict[str, Any] | None = None  # the aim result on the table (best target, then each safer one)
+    ctx: CaddieContext | None = None  # the context the plan was made in (with the lie's bag, if any)
 
 
 def _aim_output(reply: PipelineReply) -> tuple[dict[str, Any], dict[str, Any]] | None:
@@ -266,9 +269,13 @@ class CaddiePipeline:
                                      lambda: fact_sheet(ctx, r, reply.tool_outputs, distances_only=True))
             reply.text = reply.facts if r.intent == "hole_info" else f"{NOTICE}\n\n{reply.facts}"
             return
-        # 3. code: run the tools this intent needs, then the fact sheet
-        reply.tool_outputs = self._code(reply, "tools", lambda: gather(ctx, r))
-        reply.facts = self._code(reply, "fact sheet", lambda: fact_sheet(ctx, r, reply.tool_outputs))
+        # 3. code: the lie (the clubs that get out, at their carries from it), the tools this intent needs,
+        # then the fact sheet. Every tool runs on the lie's bag, so the numbers already allow for it.
+        if bag := lie_bag(ctx.player, r.lie, r.blocked):
+            reply.lie, ctx = bag, dataclasses.replace(ctx, player=bag.player)
+            self._code(reply, "lie", lambda: bag.clubs, lie=r.lie, blocked=r.blocked, ruled_out=bag.ruled_out)
+        reply.tool_outputs = self._code(reply, "tools", lambda: gather(ctx, r, lie=bag))
+        reply.facts = self._code(reply, "fact sheet", lambda: fact_sheet(ctx, r, reply.tool_outputs, lie=bag))
         reply.stages[-1].detail["chars"] = len(reply.facts)
         allowed = allowed_numbers([reply.facts, text, *(o[2] for o in reply.tool_outputs)])
 
@@ -278,7 +285,7 @@ class CaddiePipeline:
             if self.approve_plan:  # human checkpoint: the writer waits for the golfer
                 found = _aim_output(reply)
                 self.pending = _Pending(reply, text, allowed, time.perf_counter(), reply.facts,
-                                        aim=found[1] if found else None)
+                                        aim=found[1] if found else None, ctx=ctx)
                 reply.awaiting_approval = True
                 reply.text = plan_text(reply.decision)
                 return
@@ -337,6 +344,17 @@ class CaddiePipeline:
         if fixed := self._check_decision(d, clubs, reply):
             detail["club_corrected"] = f"{d.club} -> {fixed}"
             d.club = fixed
+        if reply.lie is not None and d.club not in reply.lie.clubs:  # a club that won't get out of this lie
+            # play the aim search's target instead, which was made with the lie's bag
+            found = _aim_output(reply)
+            detail["lie_corrected"] = f"{d.club} -> {aim_club(found[1]) if found else reply.lie.clubs[0]}"
+            lie = "from behind the trees" if reply.lie.blocked == "trees" else "out of this lie"
+            d.reasons = [f"the {d.club} won't get the ball {lie}"]
+            if found:
+                d.club, d.target = aim_club(found[1]), aim_where(found[1])
+                d.play = "lay_up" if found[1]["aim"]["mode"] != "approach" else "safe"
+            else:
+                d.club = reply.lie.clubs[0]
         kept = [x for x in d.reasons if not ungrounded(x, allowed, clubs)]
         if len(kept) < len(d.reasons):
             detail["reasons_dropped"] = len(d.reasons) - len(kept)
@@ -449,7 +467,7 @@ class CaddiePipeline:
             return None
         args = found[0]
         for w in (w for w in _SAFER_WEIGHTS if w > p.weight):
-            text, err = run_tool(self.ctx, "aim", {**args, "miss_weight": w})
+            text, err = run_tool(p.ctx or self.ctx, "aim", {**args, "miss_weight": w})
             if err:
                 return None
             out = json.loads(text)
@@ -466,7 +484,7 @@ class CaddiePipeline:
             found = self._code(reply, "safer target", lambda: self._safer_aim(reply, p), weight_from=p.weight)
             if found:
                 p.weight, p.aim = found
-                reply.facts = p.base_facts + "\n" + "\n".join(facts_aim(self.ctx, p.aim, safer=True))
+                reply.facts = p.base_facts + "\n" + "\n".join(facts_aim(p.ctx or self.ctx, p.aim, safer=True))
                 p.allowed = allowed_numbers([reply.facts, p.text, *(o[2] for o in reply.tool_outputs)])
                 reply.stages[-1].detail.update(club=aim_club(p.aim), target=aim_where(p.aim))
             new = self._decide(reply, p.text, p.allowed, safer_than=d)

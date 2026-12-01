@@ -467,3 +467,49 @@ def test_ui_modes_plan_card_and_competition_gates(ctx):
     assert other.modes() == {"competition": True, "approve_plan": None}
     assert other.handle("POST", "/api/chat", {"message": "150 out on 1"})[0] == 409
     assert other.handle("POST", "/api/modes", {"approve_plan": True})[0] == 409
+
+
+# ---- the lie and trees in the way ---------------------------------------------------
+
+def test_deep_rough_cuts_the_bag_and_corrects_a_long_club(ctx):
+    """The intake missed the lie; code reads it from the words, every tool runs on the lie's bag,
+    and a club that won't get out is swapped for the aim search's."""
+    m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150)],
+                 strategist=[{**PLAN, "club": "Driver", "reasons": ["Driver gets you closest"]}])
+    p = CaddiePipeline(ctx, m, approve_plan=True)
+    r = p.ask("150 out on 1, it's deep in the rough")
+    assert r.query.lie == "deep_rough" and r.lie.clubs == ["7i", "PW"]
+    assert r.facts.startswith("Lie: deep rough. Won't get out cleanly: Driver.\nClubs that work from here: 7i, PW.")
+    assert "longest club 7i (carry 120)" in r.facts  # the shot tool ran on the lie's carries
+    assert 'pick only from "Clubs that work from here"' in m.seen[-1][1]
+    d = r.decision
+    assert d.club == "PW" and d.play == "lay_up" and d.reasons == ["the Driver won't get the ball out of this lie"]
+    assert r.stages[-1].detail["lie_corrected"] == "Driver -> PW" and r.text.startswith("Plan: **PW**, about ")
+    assert p.state.lie == "deep_rough"
+
+
+def test_lie_stays_with_the_ball_and_a_gap_clears_the_trees(ctx):
+    m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150, lie="light_rough", blocked="trees"),
+                         q(hole="1", position="same", club="7 iron", intent="club_check"),
+                         q(hole="1", position="same"),
+                         q(hole="1", position="yards_out", yards_out=120)],
+                 strategist=[PLAN, PLAN, PLAN, PLAN])
+    p = CaddiePipeline(ctx, m)
+    m.replies["writer"] = ["a"] * 4
+    r = p.ask("150 out on 1, stuck behind a tree")
+    assert r.lie.clubs == ["7i"] and "low punch" in r.facts
+    r = p.ask("is it a 7 iron?")  # same spot: still behind the tree
+    assert r.resolved.blocked == "trees" and r.lie is not None
+    r = p.ask("actually I have a gap through the trees")
+    assert r.resolved.blocked == "clear" and r.resolved.lie == "light_rough" and r.lie.clubs == ["7i", "PW"]
+    r = p.ask("now 120 out")  # the ball moved: a new lie, unknown until said
+    assert r.resolved.lie == "unknown" and r.lie is None and "Lie:" not in r.facts
+
+
+def test_asked_club_the_lie_rules_out(ctx):
+    m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150, club="driver", intent="club_check",
+                           lie="deep_rough")], strategist=[PLAN])
+    r = CaddiePipeline(ctx, m, approve_plan=True).ask("150 out on 1 in deep rough, can I hit driver?")
+    assert "Asked about the Driver: it won't get the ball out from here." in r.facts
+    assert all(a.get("club") is None for t, a, *_ in r.tool_outputs if t == "shot")
+    assert r.decision.club == "7i"

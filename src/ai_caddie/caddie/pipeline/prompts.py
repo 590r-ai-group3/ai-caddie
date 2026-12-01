@@ -23,15 +23,19 @@ Rules:
 
 Examples:
 "155 out on 12, right rough, what do I hit?" -> {{"intent": "shot_advice", "hole": "12", "position": "yards_out",
- "yards_out": 155, "offset_yards": null, "yards_delta": null, "club": null}}
+ "yards_out": 155, "offset_yards": null, "yards_delta": null, "club": null, "lie": "light_rough",
+ "blocked": "none"}}
 "Is it a 7 iron from here?" (ball marked) -> {{"intent": "club_check", "hole": null, "position": "map",
- "yards_out": null, "offset_yards": null, "yards_delta": null, "club": "7 iron"}}
+ "yards_out": null, "offset_yards": null, "yards_delta": null, "club": "7 iron", "lie": "unknown", "blocked": "none"}}
 "How far does my 6 iron go?" -> {{"intent": "bag", "hole": null, "position": "unknown", "yards_out": null,
- "offset_yards": null, "yards_delta": null, "club": "6 iron"}}
+ "offset_yards": null, "yards_delta": null, "club": "6 iron", "lie": "unknown", "blocked": "none"}}
 "My ball is in the water on 4, what are my options?" -> {{"intent": "rules", "hole": "4", "position": "unknown",
- "yards_out": null, "offset_yards": null, "yards_delta": null, "club": null}}
+ "yards_out": null, "offset_yards": null, "yards_delta": null, "club": null, "lie": "unknown", "blocked": "none"}}
+"148 out, it's deep in the rough and there's a tree in my way" -> {{"intent": "shot_advice", "hole": null,
+ "position": "yards_out", "yards_out": 148, "offset_yards": null, "yards_delta": null, "club": null,
+ "lie": "deep_rough", "blocked": "trees"}}
 "How do I play 9?" ->{{"intent": "tee_plan", "hole": "9", "position": "tee", "yards_out": null,
- "offset_yards": null, "yards_delta": null, "club": null}}
+ "offset_yards": null, "yards_delta": null, "club": null, "lie": "unknown", "blocked": "none"}}
 """
 
 STRATEGIST = """\
@@ -43,6 +47,8 @@ Decide: the club (one from the facts), where to aim, and whether to attack, play
 "Best target" and its club unless the facts give you a clear reason not to (say it in the reasons). Pick the
 miss that stays out of the hazards. On a par 4 or 5 from the tee, plan the tee shot, not the green. If the
 golfer asks about a club and the facts say it comes up short or long, pick the club the facts suggest instead.
+If the facts give a lie or trees in the way, pick only from "Clubs that work from here": getting back in play
+(a punch, or a lay-up to the fairway) usually beats the longest club.
 
 Facts:
 {facts}
@@ -55,6 +61,8 @@ confident swing. If they asked about a different club, say why the decision's cl
 numbers that appear in the facts, written the same way; leave a number out rather
 than work one out. No lists, no headings, no raw data.
 The facts are already worked out for where the ball is now, including any move the golfer just described ("10 yards further back"): don't adjust them yourself.
+If the facts give a lie or trees in the way, say it in a few words so the golfer knows you heard. If trees are in
+the way, end by asking whether they have a gap to go over or around.
 
 Facts:
 {facts}
@@ -80,7 +88,8 @@ ADVISOR = """\
 You are a golf caddie talking to {player} on the course. Answer the question in two or three short sentences:
 club and target first, then the one or two reasons that matter. Prefer the "Best target" and its club unless
 the facts give a clear reason not to. If they ask about a club that comes up short or long, say so and give
-the club the facts suggest. Use only numbers that appear in the facts, written the same way; leave a
+the club the facts suggest. If the facts give a lie or trees in the way, use only the "Clubs that work from here" and
+say the lie in a few words. Use only numbers that appear in the facts, written the same way; leave a
 number out rather than work one out. No lists, no headings, no raw data.
 The facts are already worked out for where the ball is now, including any move the golfer just described ("10 yards further back"): don't adjust them yourself.
 

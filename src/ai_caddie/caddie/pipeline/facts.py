@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 from ..agent.tools import CaddieContext, run_tool
+from ..lie import LieBag, read_lie, worse
 from ..player import club_key
 from .models import Resolved, RoundState, ShotQuery
 
@@ -29,11 +30,29 @@ def sanity(q: ShotQuery, text: str, state: RoundState) -> ShotQuery:
     if (q.position == "tee" and mid_hole and (q.hole in (None, state.hole))
             and not re.search(r"\btee|drive\b|off the", text, re.IGNORECASE)):
         fix.update(position="same", intent="shot_advice" if q.intent == "tee_plan" else q.intent)
+    # the lie and trees, read by keyword too: a small model often leaves them out ("it's deep in the rough")
+    lie, blocked = read_lie(text)
+    if worse(q.lie, lie) != q.lie:
+        fix["lie"] = lie
+    if blocked != "none" and q.blocked == "none":
+        fix["blocked"] = blocked
     return q.model_copy(update=fix) if fix else q
 
 
 def resolve(q: ShotQuery, state: RoundState, ctx: CaddieContext, ball: dict[str, float] | None = None) -> Resolved:
-    """Fill the query in from the round state, apply relative moves, and decide if we must ask instead."""
+    """Fill the query in from the round state, apply relative moves, and decide if we must ask instead.
+    The lie goes with the ball: said now, or kept from the last question when the ball hasn't moved."""
+    r = _resolve(q, state, ctx, ball)
+    a = r.tool_args
+    if r.clarify is None and any(a.get(k) is not None for k in ("yards_out", "lat")):  # a ball mid-hole
+        here = (a.get("yards_out"), a.get("lat"), a.get("lon")) == (state.yards_out, state.lat, state.lon)
+        keep = r.hole == state.hole and (here or q.position == "same")
+        r.lie = q.lie if q.lie != "unknown" else (state.lie if keep else "unknown")
+        r.blocked = q.blocked if q.blocked != "none" else (state.blocked if keep else "none")
+    return r
+
+
+def _resolve(q: ShotQuery, state: RoundState, ctx: CaddieContext, ball: dict[str, float] | None) -> Resolved:
     hole = (q.hole or "").strip().lstrip("#") or state.hole
     if q.intent == "club_check" and q.club and hole is None and q.position == "unknown" and not ball:
         q = q.model_copy(update={"intent": "bag"})  # "how far does my 8 iron go?" with no shot in play
@@ -83,6 +102,7 @@ def remember(state: RoundState, r: Resolved) -> None:
         state.yards_out = r.tool_args.get("yards_out")
         state.offset_yards = r.tool_args.get("offset_yards")
         state.lat, state.lon = r.tool_args.get("lat"), r.tool_args.get("lon")
+        state.lie, state.blocked = r.lie, r.blocked
 
 
 def _bag_club(ctx: CaddieContext, name: str) -> str | None:
@@ -96,13 +116,17 @@ def _bag_club(ctx: CaddieContext, name: str) -> str | None:
     return hits[0] if hits else None
 
 
-def gather(ctx: CaddieContext, r: Resolved, distances_only: bool = False) -> list[tuple[str, dict[str, Any], str, bool]]:
+def gather(ctx: CaddieContext, r: Resolved, distances_only: bool = False,
+           lie: LieBag | None = None) -> list[tuple[str, dict[str, Any], str, bool]]:
     """Run the tools this kind of question needs (fixed per intent: no model picks tools here).
 
-    `distances_only` (competition mode): the shot or hole overview, cut down to distance and direction."""
+    `distances_only` (competition mode): the shot or hole overview, cut down to distance and direction.
+    `lie`: ctx already carries the lie's bag; an asked club it rules out isn't run (the sheet says why)."""
     pos = r.tool_args
     if distances_only:
         return _distances(ctx, r)
+    if lie is not None and r.club and r.club not in lie.clubs:
+        r = Resolved(r.intent, r.hole, r.tool_args, club=None, lie=r.lie, blocked=r.blocked)
     plan: list[tuple[str, dict[str, Any]]] = {
         "shot_advice": [("shot", {"hole": r.hole, **pos, "club": None}), ("aim", {"hole": r.hole, **pos})],
         "tee_plan": [("hole_overview", {"hole": r.hole}), ("aim", {"hole": r.hole, **pos})],
@@ -325,9 +349,14 @@ def facts_conditions(d: dict[str, Any]) -> list[str]:
 
 
 def fact_sheet(ctx: CaddieContext, r: Resolved, outputs: list[tuple[str, dict[str, Any], str, bool]],
-               distances_only: bool = False) -> str:
+               distances_only: bool = False, lie: LieBag | None = None) -> str:
+    """`lie`: the lie's bag (ctx carries it too); its lines go first, so every number below reads with it."""
     lines: list[str] = []
     notes: list[str] = []
+    if lie is not None and not distances_only:
+        lines += lie.fact_lines()
+        if r.club and r.club not in lie.clubs:
+            lines.append(f"Asked about the {r.club}: it won't get the ball out from here.")
     for name, args, text, err in outputs:
         d = json.loads(text)
         if err:

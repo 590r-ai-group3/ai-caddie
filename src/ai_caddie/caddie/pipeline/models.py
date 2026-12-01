@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from ..lie import Blocked, Lie
+
 Intent = Literal["shot_advice", "tee_plan", "club_check", "hole_info", "bag", "conditions", "rules", "other"]
 PositionKind = Literal["tee", "yards_out", "same", "map", "unknown"]
 
@@ -28,6 +30,12 @@ class ShotQuery(BaseModel):
     yards_delta: float | None = Field(description=(
         "Change from the last position, in yards: + farther from the pin, - closer. Only for 'same'."))
     club: str | None = Field(description="Club the golfer names, as they wrote it, else null.")
+    lie: Lie = Field(default="unknown", description=(
+        "Where the ball sits, if the golfer says: fairway, light_rough ('in the rough', 'right rough'), "
+        "deep_rough ('deep/thick rough', 'buried', 'sitting down'), fairway_bunker, else unknown."))
+    blocked: Blocked = Field(default="none", description=(
+        "trees: a tree or branches are in the way of the shot ('behind a tree', 'blocked', 'in the trees'). "
+        "clear: they say they have a gap or a clear shot after all. Else none."))
 
 
 class Decision(BaseModel):
@@ -49,6 +57,8 @@ class RoundState:
     offset_yards: float | None = None
     lat: float | None = None
     lon: float | None = None
+    lie: Lie = "unknown"  # what the golfer said about the ball at that position
+    blocked: Blocked = "none"
 
     def describe(self) -> str:
         if self.hole is None:
@@ -60,7 +70,9 @@ class RoundState:
             pos = f"{self.yards_out:g} yd from the pin{side}"
         else:
             pos = "the tee"
-        return f"Current hole: {self.hole}. Last position: {pos}."
+        lie = "" if self.lie == "unknown" else f" Lie: {self.lie.replace('_', ' ')}."
+        lie += " Trees in the way." if self.blocked == "trees" else ""
+        return f"Current hole: {self.hole}. Last position: {pos}.{lie}"
 
 
 @dataclass
@@ -72,6 +84,8 @@ class Resolved:
     tool_args: dict[str, Any]  # yards_out / offset_yards / lat / lon for shot and aim
     club: str | None = None
     clarify: str | None = None  # set when the pipeline must ask instead of answer
+    lie: Lie = "unknown"  # the ball's lie and what's in the way (said now, or kept from the same spot)
+    blocked: Blocked = "none"
 
 
 @dataclass
@@ -99,3 +113,4 @@ class PipelineReply:
     awaiting_approval: bool = False  # the strategist's plan is waiting for the golfer (approve_plan on)
     competition: bool = False  # answered under competition mode (distances only)
     rules: Any = None  # rules_chat.RulesReply when the Rules official answered (intent rules)
+    lie: Any = None  # lie.LieBag: the bag for this shot when the lie or trees cut it down
