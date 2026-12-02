@@ -28,3 +28,6 @@ evals/reports/*
 # Eval runs: full transcripts and rules eval output (the caddie .md summaries are kept)
 evals/reports/**/*.json
 evals/reports/rules-*
+
+# Presentation decks
+docs/*.pptx
