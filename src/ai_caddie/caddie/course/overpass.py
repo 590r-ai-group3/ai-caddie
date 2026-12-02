@@ -37,6 +37,9 @@ _GOLF_TAGS = {
     "water_hazard": FeatureKind.WATER,  # pre-2019 tagging; yellow penalty area
     "lateral_water_hazard": FeatureKind.WATER,  # pre-2019 tagging; red penalty area
     "out_of_bounds": FeatureKind.OUT_OF_BOUNDS,
+    # Practice ground is out of bounds at almost every course, and a ball there is never in play.
+    # Without this the aim search sees the range as plain rough and will happily aim into it.
+    "driving_range": FeatureKind.OUT_OF_BOUNDS,
     "cartpath": FeatureKind.CART_PATH,
     "path": FeatureKind.CART_PATH,
     "pin": FeatureKind.PIN,
@@ -209,5 +212,8 @@ def parse_elements(data: dict[str, Any]) -> list[Feature]:
         else:
             geom = _relation_geom(el)
         if geom is not None and not geom.is_empty:
-            features.append(Feature(osm_id=osm_id, kind=kind, tags=dict(tags), geom=geom))
+            tags = dict(tags)
+            if tags.get("golf") == "driving_range":
+                tags.setdefault("name", "Driving range")
+            features.append(Feature(osm_id=osm_id, kind=kind, tags=tags, geom=geom))
     return features

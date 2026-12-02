@@ -136,3 +136,11 @@ def test_true_bearing_north(course):
     b = course.projector.true_bearing(local(0, 0), local(0, 300))
     # Grid north differs from true north by the UTM convergence (~0.8 deg here).
     assert 0.3 < min(b, 360 - b) < 1.5
+
+
+def test_driving_range_is_out_of_bounds():
+    """A practice range must never read as playable rough: the aim search would aim into it."""
+    ring = [{"lat": 40.0, "lon": -111.0}, {"lat": 40.0, "lon": -110.999}, {"lat": 40.001, "lon": -110.999},
+            {"lat": 40.0, "lon": -111.0}]
+    (f,) = parse_elements({"elements": [{"type": "way", "id": 7, "tags": {"golf": "driving_range"}, "geometry": ring}]})
+    assert f.kind is FeatureKind.OUT_OF_BOUNDS and f.name == "Driving range" and f.geom.geom_type == "Polygon"
