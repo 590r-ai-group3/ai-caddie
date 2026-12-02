@@ -222,5 +222,69 @@ def serve(host: str = "127.0.0.1", port: int = 8000, reload: bool = False):
     uvicorn.run("ai_caddie.api.main:app", host=host, port=port, reload=reload)
 
 
+player_app = typer.Typer(help="Player profile: clubs, carries and dispersion.", no_args_is_help=True)
+app.add_typer(player_app, name="player")
+
+
+@player_app.command("import")
+def player_import(
+    session: str = typer.Argument(..., help="Launch-monitor / simulator export (CSV): TrackMan, Garmin R10, Rapsodo..."),
+    out: str = typer.Option(..., "--out", "-o", help="Profile YAML to write, e.g. data/players/me.yaml"),
+    elevation_m: float = typer.Option(..., help="Elevation the shots were hit at, or the simulator's normalized "
+                                                "elevation (0 for sea level)."),
+    temp_c: float = typer.Option(..., help="Air temperature then (or the simulator's setting), Celsius."),
+    where: str = typer.Option(None, help='Where the numbers come from, e.g. "TrackMan, Cedar Hills range".'),
+    into: str = typer.Option(None, help="Existing profile to update: keeps its tee set, home course and any "
+                                        "clubs not in the session."),
+    name: str = typer.Option(None, help="Player name (default: from --into, else 'me')."),
+    distance_units: str = typer.Option(None, help="yd or m, if the file doesn't say."),
+    height_units: str = typer.Option(None, help="ft, yd or m for apex height, if the file doesn't say."),
+    left_positive: bool = typer.Option(False, help="Signed side numbers in the file use + for LEFT."),
+    min_shots: int = typer.Option(3, help="Fewest good shots for a club to be imported."),
+    min_dispersion_shots: int = typer.Option(8, help="Fewest shots for carry/side spread and bias."),
+    overwrite: bool = typer.Option(False, help="Replace --out if it exists (its comments are lost)."),
+):
+    """Build profile clubs from a session export: median carry, total, apex, angles, spin and dispersion."""
+    from pathlib import Path
+
+    from ai_caddie.caddie.player import CarryReference, PlayerProfile
+    from ai_caddie.caddie.player.importer import (
+        SessionImportError,
+        build_profile,
+        import_session,
+        profile_yaml,
+    )
+
+    if distance_units not in (None, "yd", "m"):
+        _fail("--distance-units must be yd or m")
+    if height_units not in (None, "ft", "yd", "m"):
+        _fail("--height-units must be ft, yd or m")
+    if Path(out).exists() and not overwrite:
+        _fail(f"{out} exists; pass --overwrite to replace it (comments in it are lost), or write elsewhere")
+    try:
+        s = import_session(session, distance_units=distance_units, height_units=height_units,  # type: ignore[arg-type]
+                           left_positive=left_positive, min_shots=min_shots, min_dispersion_shots=min_dispersion_shots)
+    except (OSError, SessionImportError) as e:
+        _fail(str(e))
+    base = PlayerProfile.from_yaml(into) if into else None
+    measured = CarryReference(description=where, elevation_m=elevation_m, temperature_c=temp_c)
+    profile, notes = build_profile(s, measured, base=base, name=name)
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    Path(out).write_text(profile_yaml(profile, s))
+
+    console.print(f"[bold]{s.source}[/bold]: columns {', '.join(f'{k}={v!r}' for k, v in s.columns.items())}")
+    console.print("units: " + ", ".join(f"{k} {v}" for k, v in s.units.items())
+                  + (f"; {s.skipped_rows} rows skipped (putter, summary or no carry)" if s.skipped_rows else ""))
+    t = Table("Club", "Shots", "Carry", "Total", "Apex ft", "Land", "Carry SD", "Side SD", "Bias")
+    f = lambda v, spec=".0f": "-" if v is None else format(v, spec)  # noqa: E731
+    for st in s.clubs:
+        t.add_row(st.name, f"{st.shots}" + (f" (-{st.dropped})" if st.dropped else ""), f(st.carry), f(st.total),
+                  f(st.apex_ft), f(st.land_angle), f(st.carry_sd, ".1f"), f(st.side_sd, ".1f"), f(st.side_bias, "+.1f"))
+    console.print(t)
+    for n in s.notes + notes + profile.warnings():
+        console.print(f"  [yellow]![/yellow] {n}")
+    console.print(f"Wrote {out}. Check it with: uv run python -m ai_caddie.caddie.player {out}")
+
+
 if __name__ == "__main__":
     app()

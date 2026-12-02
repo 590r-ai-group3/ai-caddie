@@ -46,6 +46,8 @@ uv run caddie rules ask "My ball is in a penalty area next to a cart path, what 
 uv run python -m ai_caddie.caddie.ui                  # caddie map + chat at http://127.0.0.1:8765
 uv run python -m ai_caddie.caddie.ui --phone          # also open it from a phone on the same Wi-Fi
 uv run python -m ai_caddie.caddie.agent.cli shot --hole 4 --yards-out 160 --offset -8   # one tool, JSON out
+uv run caddie player import session.csv --into data/players/me.yaml -o data/players/me.yaml --overwrite \
+    --elevation-m 1500 --temp-c 20 --where "R10, Cedar Hills range"   # clubs from a launch-monitor/sim CSV
 uv run caddie rules ingest --no-index                 # once: the Rules PDF -> data/processed/ (see Setup checklist)
 uv run pytest -q                                      # 170 tests
 ```
