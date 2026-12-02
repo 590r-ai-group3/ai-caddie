@@ -89,7 +89,8 @@ def test_shot_plays_like_picks_a_club_and_explains():
     ball = Point(hole.pin.x, hole.pin.y - 150 * 0.9144)
     calm = shot_plays_like(course, hole, _player(), _weather(), flat, ball=ball)
     assert calm.plays_like.plays_like_yards == pytest.approx(150, abs=1.5) and calm.club.club == "7i"
-    assert calm.notes == ["profile has no carries_measured: assumed the carries are sea-level standard air"]
+    assert calm.plays_like.model == "flight" and calm.notes[0].startswith("profile has no carries_measured")
+    assert any("TrackMan LPGA average" in n for n in calm.notes)  # launch/spin defaulted, and it says so
     # Uphill and into a north wind: more club.
     up = shot_plays_like(course, hole, _player(), _weather(5.0, 0.0), ElevationService([_Slope(course.projector)],
                          cache_dir=None), ball=ball)
@@ -98,6 +99,15 @@ def test_shot_plays_like_picks_a_club_and_explains():
     # A fixed club is reported as given, with its margin.
     fixed = shot_plays_like(course, hole, _player(), _weather(), flat, ball=ball, club=_player().club("pw"))
     assert fixed.club.club == "PW" and fixed.club.margin_yards == pytest.approx(-35, abs=1.5)
+
+
+def test_rules_model_still_available():
+    course = build_course(parse_elements(overpass_json()))
+    hole = course.hole(1)
+    flat = ElevationService([_FlatElevation(0.0)], cache_dir=None)
+    r = shot_plays_like(course, hole, _player(), _weather(5.0, 0.0), flat, ball=Point(hole.pin.x, hole.pin.y - 150 * 0.9144),
+                        config=PlaysLikeConfig(model="rules"))
+    assert r.plays_like.model == "rules" and r.plays_like.drift_yards is None
 
 
 def test_coarse_dem_drops_elevation():

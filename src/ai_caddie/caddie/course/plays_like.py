@@ -10,6 +10,7 @@ apex), so the club is re-chosen until it stops changing.
 from __future__ import annotations
 
 import argparse
+import math
 from datetime import datetime
 from typing import Literal
 
@@ -20,7 +21,15 @@ from ..conditions import Weather
 from ..conditions.physics import RHO_SEA_LEVEL_STD
 from ..elevation import ElevationService
 from ..player import Club, PlayerProfile
-from ..plays_like import ClubChoice, PlaysLike, PlaysLikeConfig, choose_club, plays_like
+from ..plays_like import (
+    ClubChoice,
+    PlaysLike,
+    PlaysLikeConfig,
+    choose_club,
+    club_launch,
+    plays_like,
+    plays_like_flight,
+)
 from .conditions import ShotConditions, shot_conditions
 from .elevation import RELIABLE_RESOLUTION_M
 from .models import Course, Hole
@@ -78,10 +87,29 @@ def shot_plays_like(
         ref = RHO_SEA_LEVEL_STD
         notes.append("profile has no carries_measured: assumed the carries are sea-level standard air")
 
+    cfg = config or PlaysLikeConfig()
+    flight_note: dict[str, str] = {}
+
     def run(c: Club) -> tuple[ShotConditions, PlaysLike]:
         cond = shot_conditions(course, hole, weather, elevation, club=c, tee_set=player.tee_set, ball=ball, target=aim)
-        pl = plays_like(actual, dh, cond.wind.headwind_mph, cond.air.density_kg_m3, ref, c.land_angle_deg, config)
-        return cond, pl
+        if cfg.model == "flight":
+            launch = club_launch(c, ref)
+            if launch is None:
+                flight_note[c.name] = f"no launch data for {c.name}: plays-like from the rules, not the ball-flight model"
+            else:
+                w = cond.wind
+                rel = math.radians(w.wind_from_deg - w.shot_bearing_deg)
+                try:
+                    pl = plays_like_flight(actual, dh, w.speed_10m_ms * math.cos(rel), -w.speed_10m_ms * math.sin(rel),
+                                           cond.air.density_kg_m3, ref, launch[0], w.headwind_mph, w.alpha)
+                    if launch[1] != "profile":
+                        flight_note[c.name] = f"ball flight: {c.name} launch and spin from {launch[1]} (none in the profile)"
+                    else:
+                        flight_note.pop(c.name, None)
+                    return cond, pl
+                except ValueError as err:
+                    flight_note[c.name] = f"ball-flight model failed for {c.name} ({err}): used the rules"
+        return cond, plays_like(actual, dh, cond.wind.headwind_mph, cond.air.density_kg_m3, ref, c.land_angle_deg, cfg)
 
     if club is not None:
         cond, pl = run(club)
@@ -103,6 +131,9 @@ def shot_plays_like(
             notes.append(f"club choice didn't settle between clubs; showing {c.name}")
             choice = choose_club(player, pl.plays_like_yards)
 
+    shown = player.club(choice.club) if club is None else club
+    if shown.name in flight_note:
+        notes.append(flight_note[shown.name])
     return ShotPlaysLike(
         hole=hole.ref,
         start="ball" if ball is not None else "tee",

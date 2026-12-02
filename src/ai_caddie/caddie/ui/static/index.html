@@ -69,12 +69,49 @@ body.resizing #map { pointer-events: none; }
 .muted { color: var(--muted); }
 .row { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
 .chip { background: var(--chip); border-radius: 6px; padding: 3px 8px; font-size: 12.5px; }
-.big { font-size: 30px; font-weight: 700; line-height: 1; }
 .club { font-size: 20px; font-weight: 650; color: var(--accent); }
 .note { color: var(--warn); font-size: 12.5px; margin: 2px 0; }
 .err { color: var(--bad); }
-table.hz { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 4px; }
-table.hz td { padding: 2px 4px; border-top: 1px solid var(--line); }
+/* ---- shot / hole panel: one clear pick on top, quieter detail below ---- */
+#info h2 { font-size: 17px; font-weight: 650; }
+.subhead { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+.small { font-size: 13px; }
+#info .card { background: var(--chip); border-radius: 12px; padding: 14px; }
+.eyebrow { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 4px; }
+.pick { font-size: 28px; font-weight: 700; line-height: 1.15; color: var(--accent); margin: 0 0 4px; }
+.aimline { font-size: 15px; }
+.hint { color: var(--muted); font-size: 13px; margin-top: 3px; }
+.bar { display: flex; gap: 2px; height: 8px; margin: 14px 0 8px; }
+.bar span { display: block; height: 100%; border-radius: 4px; min-width: 4px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--muted); }
+.legend b { color: var(--ink); font-weight: 600; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.win { display: flex; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13.5px; }
+.win .ic { color: var(--accent); font-weight: 700; }
+.maphint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+.section { margin-top: 20px; }
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.stat .num { font-size: 26px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.stat .num small { font-size: 13px; font-weight: 500; color: var(--muted); margin-left: 3px; }
+.stat .lbl { font-size: 13px; color: var(--muted); }
+.why { color: var(--muted); font-size: 13px; margin-top: 8px; }
+ul.trouble { list-style: none; margin: 0; padding: 0; }
+ul.trouble li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+ul.trouble li:first-child { border-top: 0; padding-top: 2px; }
+ul.trouble .far { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.actions .btn { padding: 8px 12px; font-size: 13.5px; border-radius: 8px; }
+.actions .btn.primary { flex: 1 1 auto; }
+.linkbtn { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.linkbtn:disabled { color: var(--muted); text-decoration: none; }
+.foot { margin-top: 18px; padding-top: 6px; border-top: 1px solid var(--line); }
+details.more { margin-top: 8px; font-size: 13px; }
+details.more summary { cursor: pointer; color: var(--muted); }
+details.more ul { margin: 6px 0; padding-left: 18px; color: var(--muted); }
+details.more li { margin: 3px 0; }
+details.more dl { margin: 6px 0; color: var(--muted); }
+details.more dt { font-weight: 600; color: var(--ink); margin-top: 6px; }
+details.more dd { margin: 0; }
 .btns { display: flex; gap: 6px; margin-top: 8px; }
 .btn { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; font-size: 12.5px; }
 .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
@@ -119,24 +156,24 @@ textarea { flex: 1; resize: none; height: 40px; border: 1px solid var(--line); b
 .plan { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
 /* The shot card: club and aim at a glance, then what to keep in mind, why, and what to avoid. */
 .msg.caddie:has(.card) { width: 95%; }
-.card { display: grid; gap: 6px; }
-.card .pre { margin: 0; }
-.card .tag { justify-self: start; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--warn); }
-.card .top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.card .clubname { font-size: 22px; font-weight: 750; line-height: 1.1; color: var(--accent); }
-.card .play { font-size: 11.5px; font-weight: 650; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; color: var(--muted); }
-.card .play.attack { color: var(--accent); }
-.card .play.lay_up { color: var(--warn); }
-.card .aim { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: baseline; font-size: 15px; font-weight: 600; }
-.card .lbl { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-.card .say { margin: 0; color: var(--muted); }
-.card .sec { background: var(--panel); border-radius: 6px; padding: 6px 10px; }
-.card .sec ul { margin: 2px 0 0; padding-left: 18px; }
-.card .sec li { margin: 1px 0; }
-.card .sec.keep li::marker { color: var(--accent); }
-.card .avoid { color: var(--bad); font-size: 13px; }
-.card .avoid b { font-weight: 650; }
-.card .foot { font-size: 12px; }
+.msg .card { display: grid; gap: 6px; }
+.msg .card .pre { margin: 0; }
+.msg .card .tag { justify-self: start; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--warn); }
+.msg .card .top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.msg .card .clubname { font-size: 22px; font-weight: 750; line-height: 1.1; color: var(--accent); }
+.msg .card .play { font-size: 11.5px; font-weight: 650; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; color: var(--muted); }
+.msg .card .play.attack { color: var(--accent); }
+.msg .card .play.lay_up { color: var(--warn); }
+.msg .card .aim { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: baseline; font-size: 15px; font-weight: 600; }
+.msg .card .lbl { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.msg .card .say { margin: 0; color: var(--muted); }
+.msg .card .sec { background: var(--panel); border-radius: 6px; padding: 6px 10px; }
+.msg .card .sec ul { margin: 2px 0 0; padding-left: 18px; }
+.msg .card .sec li { margin: 1px 0; }
+.msg .card .sec.keep li::marker { color: var(--accent); }
+.msg .card .avoid { color: var(--bad); font-size: 13px; }
+.msg .card .avoid b { font-weight: 650; }
+.msg .card .foot { font-size: 12px; }
 .plan select { font: inherit; font-size: 12.5px; border: 1px solid var(--line); border-radius: 6px; padding: 4px; background: var(--panel); color: var(--ink); }
 .tabs { display: none; }
 .badge { display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; background: var(--accent); vertical-align: 2px; }
@@ -155,6 +192,8 @@ textarea { flex: 1; resize: none; height: 40px; border: 1px solid var(--line); b
   main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
   aside, #info, #chat { min-width: 0; }
   #resizer { display: none; }
+  .drawbar { max-width: calc(100vw - 90px); }
+  .drawbar button { min-height: 34px; padding: 4px 9px; }
   aside { grid-template-rows: auto minmax(0, 1fr); height: 44dvh; border-left: 0; border-top: 1px solid var(--line);
     border-radius: 14px 14px 0 0; margin-top: -14px; position: relative; z-index: 1001; box-shadow: 0 -4px 16px rgba(0,0,0,.18); transition: height .2s; }
   aside.tall { height: 82dvh; }
@@ -170,11 +209,79 @@ textarea { flex: 1; resize: none; height: 40px; border: 1px solid var(--line); b
   textarea { font-size: 16px; height: 44px; }  /* 16px stops iOS zooming in on focus */
   .btn { min-height: 40px; padding: 8px 12px; font-size: 14px; }
   .btns { flex-wrap: wrap; }
-  .big { font-size: 34px; }
-  .drawbar { max-width: calc(100vw - 90px); }
-  .drawbar button { min-height: 34px; padding: 4px 9px; }
   .leaflet-control-zoom { display: none; }  /* pinch to zoom */
   .leaflet-bottom { bottom: 14px; }  /* above the sheet's rounded top edge */
+}
+/* ---- shot tracker (Shot panel) ---- */
+.trk { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 8px; font-size: 13px; }
+.trk.off { border-style: dashed; display: block; }
+.trk-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.trk-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.trk-row select { font: inherit; font-size: 14px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+.trk-row .btn { padding: 8px 12px; font-size: 14px; border-radius: 8px; }
+.trk-row .btn.primary { flex: 1 1 auto; }
+.trk-sub { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; }
+.trk-sub label { display: inline-flex; gap: 5px; align-items: center; }
+.trk-air { color: var(--warn); }
+.trk-msg { background: var(--chip); border-radius: 8px; padding: 6px 8px; }
+ul.trk-list { list-style: none; margin: 0; padding: 0; }
+ul.trk-list li { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line); }
+ul.trk-list li.x span { text-decoration: line-through; color: var(--muted); }
+@media (max-width: 760px) { .trk-row .btn, .trk-row select { min-height: 42px; } }
+/* ---- Bag & profile dialog ---- */
+#profile { width: min(940px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 0; border: 1px solid var(--line);
+  border-radius: 14px; background: var(--panel); color: var(--ink); box-shadow: 0 16px 48px rgba(0,0,0,.3); }
+#profile[open] { display: flex; flex-direction: column; }
+#profile::backdrop { background: rgba(0,0,0,.45); }
+#profile .phead { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px 10px; margin: 0;
+  border-bottom: 1px solid var(--line); }
+#profile .phead h2 { margin: 0; font-size: 17px; font-weight: 650; }
+#profile .phead .sub { color: var(--muted); font-size: 12px; }
+#profile .x { border: 0; background: none; color: var(--muted); font-size: 18px; cursor: pointer; padding: 4px 8px; border-radius: 6px; }
+#profile .x:hover { background: var(--chip); }
+#pbody { overflow-y: auto; padding: 4px 18px 16px; min-height: 0; }
+#profile .pfoot { display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-top: 1px solid var(--line); }
+#profile .pfoot .status { margin-right: auto; font-size: 12.5px; color: var(--muted); }
+#profile .pfoot .status.err { color: var(--bad); }
+#profile .pfoot .btn { padding: 7px 14px; font-size: 13.5px; border-radius: 8px; }
+#profile h3 { font-size: 13px; font-weight: 650; margin: 18px 0 8px; }
+#profile h3 small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+.pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px 12px; }
+.pgrid label, .popts label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+#profile input[type=text], #profile input[type=number], #profile select { font: inherit; font-size: 13.5px; color: var(--ink);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; min-width: 0; width: 100%; }
+#profile input:focus-visible, #profile select:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+#profile input[type=number] { font-variant-numeric: tabular-nums; }
+.pimport { background: var(--chip); border-radius: 10px; padding: 12px 14px; margin-top: 14px; }
+.pimport h3 { margin-top: 0 !important; }
+.pimport .row2 { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 10px; font-size: 12.5px; }
+.pimport .row2 label { display: inline-flex; gap: 6px; align-items: center; color: var(--ink); }
+.pimport input[type=file] { font: inherit; font-size: 12.5px; max-width: 100%; }
+.pimport details { font-size: 12.5px; }
+.pimport details summary { cursor: pointer; color: var(--muted); }
+.popts { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 8px; align-items: end; }
+.popts label { width: 130px; }
+.popts label.chk { width: auto; display: inline-flex; flex-direction: row; align-items: center; gap: 6px; color: var(--ink); }
+.pnote { font-size: 12.5px; color: var(--muted); margin: 6px 0 0; }
+.pbanner { margin-top: 12px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--accent); font-size: 13px; }
+.pbanner ul, .pwarn ul { margin: 4px 0 0; padding-left: 18px; }
+.pwarn { margin-top: 12px; font-size: 12.5px; color: var(--warn); }
+.ptable-wrap { overflow-x: auto; margin: 0 -4px; }
+table.clubs { border-collapse: collapse; width: 100%; min-width: 780px; font-size: 13px; }
+table.clubs th { text-align: left; font-size: 11px; font-weight: 600; color: var(--muted); padding: 4px; white-space: nowrap; }
+table.clubs th abbr { text-decoration: none; cursor: help; }
+table.clubs td { padding: 2px 4px; border-top: 1px solid var(--line); }
+table.clubs td:first-child input { font-weight: 600; }
+table.clubs input { padding: 4px 6px !important; }
+table.clubs td.n { width: 76px; }
+table.clubs td.shots { font-size: 11.5px; color: var(--accent); white-space: nowrap; }
+table.clubs tr.new td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+table.clubs .del { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; padding: 2px 6px; border-radius: 6px; }
+table.clubs .del:hover { color: var(--bad); background: var(--chip); }
+@media (max-width: 760px) {
+  #profile { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; border: 0; }
+  #profile .phead { padding-top: max(14px, env(safe-area-inset-top)); }
+  #profile .pfoot { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
 }
 </style>
 </head>
@@ -214,6 +321,13 @@ textarea { flex: 1; resize: none; height: 40px; border: 1px solid var(--line); b
     </section>
   </aside>
 </main>
+<dialog id="profile" aria-labelledby="ptitle">
+  <form method="dialog" class="phead"><div><h2 id="ptitle">Bag &amp; profile</h2><div class="sub" id="ppath"></div></div>
+    <button class="x" value="close" aria-label="Close">✕</button></form>
+  <div id="pbody"></div>
+  <div class="pfoot"><span class="status" id="pstatus"></span><button class="btn" id="pcancel" type="button">Cancel</button>
+    <button class="btn primary" id="psave" type="button">Save profile</button></div>
+</dialog>
 <script>
 const $ = (s) => document.querySelector(s);
 const narrow = matchMedia("(max-width: 760px)");  // phone layout: bottom sheet with tabs
@@ -245,7 +359,63 @@ const aimLayer = L.layerGroup().addTo(map);
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const yd = (v) => (v == null ? "–" : Math.round(v));
-const sgn = (v) => (v == null ? "–" : (v > 0 ? "+" : "") + Math.round(v));
+const sgn = (v) => (v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(Math.round(v)));
+const abs = (v) => Math.abs(Math.round(v ?? 0));
+
+// ---- plain-language helpers: the panel is meant to make sense to someone new to golf ----
+const CLUBS = { PW: "Pitching wedge", GW: "Gap wedge", AW: "Approach wedge", SW: "Sand wedge", LW: "Lob wedge", P: "Putter", PUTTER: "Putter" };
+const CLUB_KIND = { I: "iron", IRON: "iron", W: "wood", WOOD: "wood", H: "hybrid", HY: "hybrid", HYBRID: "hybrid" };
+function clubName(c) {  // "4i" → "4-iron", "PW" → "Pitching wedge"
+  const s = String(c ?? "").trim(), u = s.toUpperCase();
+  if (CLUBS[u]) return CLUBS[u];
+  const m = u.match(/^(\d+)\s*-?\s*(I|IRON|W|WOOD|H|HY|HYBRID)$/);
+  return m ? `${m[1]}-${CLUB_KIND[m[2]]}` : s;
+}
+const LANDING = {  // order = how they're listed; colours echo the map
+  green: { short: "Green", color: "#2fa84f" },
+  fairway: { short: "Fairway", color: "#7cc96f" },
+  rough: { short: "Rough", color: "#a8a77a" },
+  bunker: { short: "Sand", color: "#e6c46a" },
+  trees: { short: "Trees", color: "#3d8a4c" },
+  water: { short: "Water", color: "#4aa3df" },
+  out_of_bounds: { short: "Out of bounds", color: "#d9534f" },
+};
+const HAZARD = { bunker: "Sand trap", water: "Water", trees: "Trees", out_of_bounds: "Out of bounds" };
+const hazardName = (z) => z.name || HAZARD[z.kind] || String(z.kind).replace(/_/g, " ");
+const parLine = (par) => (par ? `Par ${par} means a good golfer needs ${par} shots.` : "");
+
+// Notes from the tools are written for the caddie model. Show the few a golfer needs in plain
+// words; everything else goes under "How this was worked out".
+function splitNotes(notes) {
+  const plain = [], tech = [];
+  for (const n of notes || []) {
+    let m;
+    if (/^the pin is out of reach in one shot/.test(n)) continue;  // the recommendation says this
+    else if (/^no dispersion data for/.test(n)) continue;  // an instruction to the model; the rings text covers it
+    else if ((m = n.match(/^weather refresh failed, using the reading from (\d+) min ago/))) plain.push(`Couldn't update the weather, so this uses the reading from ${m[1]} minutes ago.`);
+    else if (/^no green mapped/.test(n)) plain.push("The green isn't on the map for this hole, so this aims straight at the flag.");
+    else if (/^no fairway mapped/.test(n)) plain.push("The fairway isn't on the map for this hole, so all grass counts as rough in the odds.");
+    else if ((m = n.match(/^aim allows for the crosswind \((\d+) mph\): it should move the ball about (\d+) yd (left|right)/))) plain.push(`The aim allows for the ${m[1]} mph side wind, which should push the ball about ${m[2]} yd to the ${m[3]}.`);
+    else tech.push(n);
+  }
+  return { plain, tech };
+}
+function techDetails(notes) {
+  if (!notes.length) return "";
+  return `<details class="more"><summary>How this was worked out</summary><ul>${[...new Set(notes)].map((n) => `<li>${esc(n)}</li>`).join("")}</ul></details>`;
+}
+function glossary() {
+  return `<details class="more"><summary>Golf terms</summary><dl>
+    <dt>Par</dt><dd>How many shots a good golfer needs for the hole, counting the putts on the green.</dd>
+    <dt>Tee</dt><dd>Where each hole starts.</dd>
+    <dt>Fairway / rough</dt><dd>The fairway is the short grass running down the hole, the easiest place to hit from. The rough is the longer grass beside it.</dd>
+    <dt>Green</dt><dd>The very short grass around the flag (the hole), where you putt.</dd>
+    <dt>Sand (bunker)</dt><dd>A sandy hollow. Hard to hit out of, so best avoided.</dd>
+    <dt>Water / out of bounds</dt><dd>Landing here costs you a penalty shot (plus the distance, for out of bounds).</dd>
+    <dt>Feels like</dt><dd>How far the shot really plays once slope, wind and air are counted. Choose your club for this number.</dd>
+    <dt>Irons, woods, wedges</dt><dd>Lower-numbered clubs hit the ball farther. The Driver goes farthest; wedges are for short shots.</dd>
+  </dl></details>`;
+}
 
 function md(text) {  // minimal markdown: paragraphs, bullets, bold, italics, code
   const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>").replace(/(^|\W)\*(\S.*?)\*(?=\W|$)/g, "$1<i>$2</i>");
@@ -272,7 +442,7 @@ function makeLayer(f) {
     const st = { trees: { color: "#7cff6b", weight: 2, fillOpacity: 0.3 },
       water: { color: "#4aa3df", weight: 2, fillOpacity: 0.5 }, bunker: { color: "#f1d48a", weight: 2, fillOpacity: 0.6 } }[k];
     return L.geoJSON(f, { style: { ...st, bubblingMouseEvents: false } })
-      .bindTooltip(`Traced ${esc(k.replace(/_/g, " "))} (click to delete)`)
+      .bindTooltip(`${esc(HAZARD[k] || k.replace(/_/g, " "))} you drew (click to delete)`)
       .on("click", (e) => { L.DomEvent.stop(e); deleteTraced(f.properties.traced_id, k); });
   }
   if (k === "hole") return L.geoJSON(f, { style: { color: "#ffffff", weight: 2, opacity: 0.55, dashArray: "6 6" } });
@@ -341,27 +511,43 @@ async function loadOverview(ref) {
     const h = await api(`/api/hole/${encodeURIComponent(ref)}`);
     if (state.hole !== ref) return;
     const g = h.green || {};
-    const legs = h.doglegs.length ? h.doglegs.map((d) => `<span class="chip">Dogleg ${d.direction} ${Math.round(d.turn_deg)}° at ${yd(d.from_start_yards)} yd</span>`).join("") : `<span class="chip">Straight</span>`;
+    const d = h.doglegs[0];
+    const shape = d ? `Bends ${esc(d.direction)}` : "Straight";
+    const ft = h.elevation_tee_to_green_ft;
+    const why = [
+      d && `${d.turn_deg >= 45 ? "sharp turn" : "turns"} at ${yd(d.from_start_yards)} yd`,
+      ft != null && Math.abs(ft) >= 5 && `green ${abs(ft)} ft ${ft < 0 ? "below" : "above"} the tee`,
+      g.front_yards != null && `green ${yd(g.front_yards)}–${yd(g.back_yards)} yd`,
+    ].filter(Boolean).join(" · ");
     $("#info").innerHTML = `
-      <h2>Hole ${esc(h.hole)} · Par ${esc(h.par ?? "?")}${h.handicap ? ` · HCP ${esc(h.handicap)}` : ""}${h.competition ? ` <span class="comp">Competition</span>` : ""}</h2>
-      <div class="muted">${esc(state.data.tee_set || "default")} tees · card ${yd(h.card_yards)} yd</div>
-      <div class="row"><span class="chip">Pin ${yd(h.to_pin_yards)}</span><span class="chip">Green ${yd(g.front_yards)} / ${yd(g.center_yards)} / ${yd(g.back_yards)}</span>
-        ${h.elevation_tee_to_green_ft != null ? `<span class="chip">Elev ${sgn(h.elevation_tee_to_green_ft)} ft</span>` : ""}${legs}</div>
-      ${hazardTable(h.hazards_from_tee, "Hazards from the tee")}
-      ${(h.data_warnings || []).map((w) => `<div class="note">Map: ${esc(w)}</div>`).join("")}
-      <p class="muted" style="margin-top:8px">${TAP} the map to place your ball, or get the numbers from the tee.</p>
-      <div class="btns"><button class="btn primary" id="fromtee">From the tee</button>${locateButton()}</div>`;
+      <h2>Hole ${esc(h.hole)} · Par ${esc(h.par ?? "?")}${h.competition ? ` <span class="comp">Competition</span>` : ""}</h2>
+      <p class="subhead">${yd(h.card_yards)} yd from the ${esc(state.data.tee_set || "default")} tees${h.handicap ? ` · difficulty ${esc(h.handicap)} of 18` : ""}</p>
+      <div class="card">
+        <div class="stats">
+          <div class="stat"><div class="num">${yd(h.to_pin_yards)}<small>yd</small></div><div class="lbl">to the flag</div></div>
+          <div class="stat"><div class="num">${shape}</div><div class="lbl">hole shape</div></div>
+        </div>
+        ${why ? `<div class="why">${why.charAt(0).toUpperCase() + why.slice(1)}</div>` : ""}
+        ${h.par ? `<div class="why">${parLine(h.par)}</div>` : ""}
+      </div>
+      ${troubleList(h.hazards_from_tee, "Off the tee, watch out for")}
+      <div class="actions"><button class="btn primary" id="fromtee">Get advice from the tee</button></div>
+      <div id="tracker"></div>
+      <p class="maphint">Or ${TAP.toLowerCase()} the map where your ball is.${canLocate ? " " : ""}${locateButton()}</p>
+      <div class="foot">${techDetails((h.data_warnings || []).map((w) => `Map: ${w}`))}${glossary()}</div>`;
     $("#fromtee").onclick = () => shot(null);
     wireLocate();
+    state.aim = null; renderTracker();
   } catch (e) {
     $("#info").innerHTML = `<h2>Hole ${esc(ref)}</h2><p class="err">${esc(e.message)}</p>`;
   }
 }
 
-function hazardTable(list, title) {
-  if (!list || !list.length) return `<div class="muted" style="margin-top:6px">${title}: none mapped.</div>`;
-  return `<div style="margin-top:6px"><b>${title}</b><table class="hz">${list.map((z) =>
-    `<tr><td>${esc(z.name || z.kind)}</td><td>${esc(z.side)}</td><td>${yd(z.front_yards)}–${yd(z.back_yards)} yd</td><td class="muted">${z.side === "crosses" ? "crosses" : yd(z.nearest_lateral_yards) + " off line"}</td></tr>`).join("")}</table></div>`;
+function troubleList(list, title) {
+  if (!list || !list.length) return "";
+  const where = (z) => (z.side === "crosses" ? "across your line" : `on the ${z.side}`);
+  return `<div class="section"><div class="eyebrow">${title}</div><ul class="trouble">${list.map((z) =>
+    `<li title="${z.side === "crosses" ? "" : `${yd(z.nearest_lateral_yards)} yd off your line`}"><span><i class="dot" style="background:${(LANDING[z.kind] || {}).color || "#999"}"></i>${esc(hazardName(z))} ${where(z)}</span><span class="far">${yd(z.front_yards)}–${yd(z.back_yards)} yd</span></li>`).join("")}</ul></div>`;
 }
 
 function clearBall(reload = true) {
@@ -371,7 +557,7 @@ function clearBall(reload = true) {
 
 // ---- phone GPS: put the ball where the golfer is standing ----
 function rulesButton() { return state.data?.rules ? `<button class="btn" id="rules">Rules help here</button>` : ""; }
-function locateButton() { return canLocate ? `<button class="btn" id="locate">Use my location</button>` : ""; }
+function locateButton() { return canLocate ? `<button class="linkbtn" id="locate">Use my location</button>` : ""; }
 function wireLocate() {
   const b = $("#locate");
   if (!b) return;
@@ -386,7 +572,7 @@ function wireLocate() {
         b.insertAdjacentHTML("afterend", `<div class="note" style="width:100%">You're ${(far / 1609).toFixed(1)} miles from this hole, so your location wasn't used.</div>`);
         return;
       }
-      state.ball = { lat: ll.lat, lon: ll.lng };
+      state.ball = { lat: ll.lat, lon: ll.lng, gps: true, acc: pos.coords.accuracy }; state.ballLogged = false;
       shot(state.ball);
     }, (err) => {
       b.disabled = false; b.textContent = "Use my location";
@@ -524,7 +710,7 @@ async function finishDraw() {
   } catch (e) { alert(`Couldn't save: ${e.message}`); }
 }
 async function deleteTraced(id, kind) {
-  if (draw.kind || !confirm(`Delete this traced ${kind.replace(/_/g, " ")} area?`)) return;
+  if (!confirm(`Delete this ${(HAZARD[kind] || kind.replace(/_/g, " ")).toLowerCase()} area you drew?`)) return;
   try { await api("/api/features/delete", { id }); await reloadCourse(); } catch (e) { alert(`Couldn't delete: ${e.message}`); }
 }
 async function reloadCourse() {
@@ -548,7 +734,7 @@ map.on("click", (e) => {
   if (fromControl(e)) return;
   if (draw.kind) { draw.pts.push(e.latlng); preview(); return; }
   if (!state.hole) return;
-  state.ball = { lat: e.latlng.lat, lon: e.latlng.lng };
+  state.ball = { lat: e.latlng.lat, lon: e.latlng.lng }; state.ballLogged = false;
   setTab("info");
   shot(state.ball);
 });
@@ -558,44 +744,53 @@ async function shot(ball) {
   shotLayer.clearLayers(); aimLayer.clearLayers();
   if (ball) {
     L.marker([ball.lat, ball.lon], { draggable: true }).addTo(shotLayer)
-      .on("dragend", (ev) => { const p = ev.target.getLatLng(); state.ball = { lat: p.lat, lon: p.lng }; shot(state.ball); });
+      .on("dragend", (ev) => { const p = ev.target.getLatLng(); state.ball = { lat: p.lat, lon: p.lng }; state.ballLogged = false; shot(state.ball); });
   }
   updateCtx();
-  $("#info").innerHTML = `<h2>Hole ${esc(ref)}</h2><p class="muted"><span class="spin"></span> Working out the shot… a new spot can take ~20 s the first time (elevation lookup).</p>`;
+  $("#info").innerHTML = `<h2>Hole ${esc(ref)}</h2><p class="muted"><span class="spin"></span> Working out the shot… a new spot can take about 20 seconds the first time.</p>`;
   try {
     const s = await api("/api/shot", { hole: ref, lat: ball?.lat ?? null, lon: ball?.lon ?? null });
     if (state.hole !== ref) return;
     if (s.competition) return competitionShot(s, ref, ball);
-    const p = s.plays_like, c = s.club, g = s.green || {};
+    const p = s.plays_like, g = s.green || {};
     const pin = state.data.geojson.features.find((f) => f.properties.kind === "pin" && f.properties.ref === ref);
     if (ball && pin) {
       const [lon, lat] = pin.geometry.coordinates;
-      L.polyline([[ball.lat, ball.lon], [lat, lon]], { color: "#ffeb3b", weight: 2, dashArray: "4 6" })
-        .bindTooltip(`${yd(p.actual_yards)} yd · plays ${yd(p.plays_like_yards)}`, { permanent: true, className: "yd", direction: "center" })
-        .addTo(shotLayer);
+      L.polyline([[ball.lat, ball.lon], [lat, lon]], { color: "#ffeb3b", weight: 2, dashArray: "4 6", interactive: false }).addTo(shotLayer);
+      // Label the flag, not the middle of the line: the aim point often sits near the middle,
+      // and its label goes on the left (see loadAim), so the two never stack.
+      L.circleMarker([lat, lon], { radius: 0, opacity: 0, fillOpacity: 0, interactive: false }).addTo(shotLayer)
+        .bindTooltip(`Flag ${yd(p.actual_yards)} yd · feels like ${yd(p.plays_like_yards)}`, { permanent: true, className: "yd", direction: "right", offset: [8, 0] });
     }
-    const nb = [c.shorter && `${esc(c.shorter)} ↓`, c.longer && `${esc(c.longer)} ↑`].filter(Boolean).join(" · ");
+    const why = [...adjustments(p, s.crosswind_mph), g.front_yards != null && `Green ${yd(g.front_yards)}–${yd(g.back_yards)} yd`].filter(Boolean);
+    const { plain, tech } = splitNotes(s.notes);
     $("#info").innerHTML = `
-      <h2>Hole ${esc(s.hole)} · Par ${esc(s.par ?? "?")} <span class="muted" style="font-weight:400;font-size:13px">from ${s.position === "tee" ? "the tee" : "your ball"}</span></h2>
-      <div class="row" style="align-items:flex-end;gap:18px">
-        <div><div class="muted">Plays like</div><div class="big">${yd(p.plays_like_yards)}</div><div class="muted">actual ${yd(p.actual_yards)}</div></div>
-        <div><div class="club">${esc(c.club)}${c.out_of_range ? "+" : ""}</div><div class="muted">carry ${yd(c.carry_yards)} (${sgn(c.margin_yards)})</div><div class="muted">${nb}</div></div>
+      <h2>Hole ${esc(s.hole)} · Par ${esc(s.par ?? "?")}</h2>
+      <p class="subhead">From ${s.position === "tee" ? "the tee" : "your ball"}</p>
+      <div id="aimbox" class="card"><span class="spin"></span> <span class="muted">Working out the best shot…</span></div>
+      <div id="aimnotes"></div>
+      <div id="tracker"></div>
+      <div class="section">
+        <div class="eyebrow">Distance to the flag</div>
+        <div class="stats">
+          <div class="stat"><div class="num">${yd(p.actual_yards)}<small>yd</small></div><div class="lbl">actual</div></div>
+          <div class="stat"><div class="num">${yd(p.plays_like_yards)}<small>yd</small></div><div class="lbl">feels like</div></div>
+        </div>
+        ${why.length ? `<div class="why">${why.join(" · ")}</div>` : ""}
       </div>
-      <div class="row"><span class="chip">Elevation ${sgn(p.elevation_yards)} (${sgn(p.elevation_change_ft)} ft)</span><span class="chip">Wind ${sgn(p.wind_yards)} (${sgn(p.headwind_mph)} mph head)</span>
-        <span class="chip">Air ${sgn(p.air_yards)}</span><span class="chip">Cross ${sgn(s.crosswind_mph)} mph ${s.crosswind_mph > 0 ? "→" : s.crosswind_mph < 0 ? "←" : ""}</span></div>
-      <div class="row"><span class="chip">Green ${yd(g.front_yards)} / ${yd(g.center_yards)} / ${yd(g.back_yards)}</span>
-        <span class="chip">${esc(s.where.side.replace("_", " "))}${s.where.side !== "on_line" ? ` ${yd(Math.abs(s.where.offset_yards))} yd` : ""}</span></div>
-      ${hazardTable(s.hazards, "Hazards on the line")}
-      ${s.notes.map((n) => `<div class="note">${esc(n)}</div>`).join("")}
-      <div id="aimbox" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line)"><span class="spin"></span> <span class="muted">Finding the best target…</span></div>
-      <div class="btns"><button class="btn" id="back">Hole overview</button>${ball ? `<button class="btn" id="ask">Ask the caddie about this shot</button>` : ""}${rulesButton()}${locateButton()}</div>`;
+      ${troubleList(s.hazards, "Watch out for")}
+      ${plain.map((n) => `<div class="note">${esc(n)}</div>`).join("")}
+      <div class="actions">${ball ? `<button class="btn primary" id="ask">Ask the caddie</button>` : ""}<button class="btn" id="back">Hole overview</button>${rulesButton()}</div>
+      ${canLocate ? `<p class="maphint">Moved? ${locateButton()}</p>` : ""}
+      <div class="foot"><div id="tech">${techDetails(tech)}</div>${glossary()}</div>`;
     $("#back").onclick = () => clearBall(true);
     if (ball) $("#ask").onclick = () => { setTab("chat"); setMode("caddie"); send("What's the play from here?"); };
     if ($("#rules")) $("#rules").onclick = rulesHere;
     wireLocate();
-    loadAim(ref, ball);
+    state.aim = null; renderTracker();
+    loadAim(ref, ball, s, tech);
   } catch (e) {
-    $("#info").innerHTML = `<h2>Hole ${esc(ref)}</h2><p class="err">${esc(e.message)}</p><div class="btns"><button class="btn" id="back">Hole overview</button></div>`;
+    $("#info").innerHTML = `<h2>Hole ${esc(ref)}</h2><p class="err">${esc(e.message)}</p><div class="actions"><button class="btn" id="back">Hole overview</button></div>`;
     $("#back").onclick = () => clearBall(true);
   }
 }
@@ -609,17 +804,37 @@ function competitionShot(s, ref, ball) {
     L.polyline([[ball.lat, ball.lon], [lat, lon]], { color: "#ffeb3b", weight: 2, dashArray: "4 6" })
       .bindTooltip(`${yd(w.to_pin_yards)} yd`, { permanent: true, className: "yd", direction: "center" }).addTo(shotLayer);
   }
+  const side = w.side === "on_line" ? "On the line" : `${yd(Math.abs(w.offset_yards))} yd ${w.side.replace("_", " ")}`;
   $("#info").innerHTML = `
-    <h2>Hole ${esc(s.hole)} · Par ${esc(s.par ?? "?")} <span class="comp">Competition</span> <span class="muted" style="font-weight:400;font-size:13px">from ${s.position === "tee" ? "the tee" : "your ball"}</span></h2>
-    <div class="row" style="align-items:flex-end;gap:18px"><div><div class="muted">To the pin</div><div class="big">${yd(w.to_pin_yards)}</div></div></div>
-    <div class="row"><span class="chip">Green ${yd(g.front_yards)} / ${yd(g.center_yards)} / ${yd(g.back_yards)}</span>
-      <span class="chip">${esc(w.side.replace("_", " "))}${w.side !== "on_line" ? ` ${yd(Math.abs(w.offset_yards))} yd` : ""}</span></div>
-    ${hazardTable(s.hazards, "Hazards on the line")}
-    <div class="muted" style="font-size:12.5px;margin-top:6px">Distances only: no plays-like, club or aim in a competition round (Rule 4.3).</div>
-    <div class="btns"><button class="btn" id="back">Hole overview</button>${rulesButton()}${locateButton()}</div>`;
+    <h2>Hole ${esc(s.hole)} · Par ${esc(s.par ?? "?")} <span class="comp">Competition</span></h2>
+    <p class="subhead">From ${s.position === "tee" ? "the tee" : "your ball"}</p>
+    <div class="card">
+      <div class="stats">
+        <div class="stat"><div class="num">${yd(w.to_pin_yards)}<small>yd</small></div><div class="lbl">to the flag</div></div>
+        <div class="stat"><div class="num">${side}</div><div class="lbl">from the hole line</div></div>
+      </div>
+      ${g.front_yards != null ? `<div class="why">Green ${yd(g.front_yards)}–${yd(g.back_yards)} yd</div>` : ""}
+      <div class="why">Distances only: no feels-like distance, club or aim in a competition round (Rule 4.3).</div>
+    </div>
+    <div id="tracker"></div>
+    ${troubleList(s.hazards, "Watch out for")}
+    <div class="actions"><button class="btn" id="back">Hole overview</button>${rulesButton()}</div>
+    ${canLocate ? `<p class="maphint">Moved? ${locateButton()}</p>` : ""}`;
   $("#back").onclick = () => clearBall(true);
   if ($("#rules")) $("#rules").onclick = rulesHere;
   wireLocate();
+  state.aim = null; renderTracker();
+}
+
+// What changes the distance, in a few words each (sign = yards added).
+function adjustments(p, cross) {
+  const out = [];
+  const add = (label, yards) => { if (Math.abs(yards ?? 0) >= 1) out.push(`${label} ${sgn(yards)} yd`); };
+  if (p.elevation_change_ft != null) add(p.elevation_change_ft < 0 ? "Downhill" : "Uphill", p.elevation_yards);
+  add(p.headwind_mph > 0 ? "Headwind" : "Wind behind", p.wind_yards);
+  add(p.air_yards < 0 ? "Thin air" : "Heavy air", p.air_yards);
+  if (Math.abs(cross ?? 0) >= 2) out.push(`Side wind pushes it ${cross > 0 ? "right" : "left"}`);
+  return out;
 }
 
 function startPoint(ref, ball) {
@@ -632,32 +847,69 @@ function startPoint(ref, ball) {
 
 const pct = (v) => `${Math.round(v * 100)}%`;
 
-async function loadAim(ref, ball) {
+async function loadAim(ref, ball, s, shotTech) {
   try {
     const r = await api("/api/aim", { hole: ref, lat: ball?.lat ?? null, lon: ball?.lon ?? null });
     if (state.hole !== ref || !$("#aimbox")) return;
-    const a = r.aim, e = r._ellipses;
+    const a = r.aim, e = r._ellipses, c = r.club, club = clubName(c.club), toAim = r.plays_like_to_aim;
+    state.aim = { club: c.club, lat: a.aim_lat, lon: a.aim_lon }; renderTracker();
     aimLayer.clearLayers();
     L.polygon(e["2sd"], { color: "#ffeb3b", weight: 1, fillOpacity: 0.08, dashArray: "3 4", interactive: false }).addTo(aimLayer);
     L.polygon(e["1sd"], { color: "#ffeb3b", weight: 1.5, fillOpacity: 0.15, interactive: false }).addTo(aimLayer);
     L.polyline([startPoint(ref, ball), [a.aim_lat, a.aim_lon]], { color: "#00e5ff", weight: 2 }).addTo(aimLayer);
     L.circleMarker([a.aim_lat, a.aim_lon], { radius: 7, color: "#00e5ff", weight: 3, fill: false }).addTo(aimLayer)
-      .bindTooltip(`Aim · ${esc(r.club.club)}`, { permanent: true, direction: "right", className: "yd" });
-    const where = a.mode === "approach"
-      ? (a.aim_offset_from_pin_yards < 2 ? "at the pin" : `${yd(a.aim_offset_from_pin_yards)} yd from the pin, ${a.aim_side_of_line.replace("_", " ")} of the line`)
-      : `${yd(a.distance_yards)} yd out, ${a.aim_side_of_line === "on_line" ? "on the hole line" : `${yd(Math.abs(a.aim_lateral_yards))} yd ${a.aim_side_of_line} of the hole line`}`;
-    const odds = Object.entries(a.outcomes).filter(([, v]) => v >= 0.01).sort((x, y) => y[1] - x[1])
-      .map(([k, v]) => `<span class="chip">${esc(k.replace(/_/g, " "))} ${pct(v)}</span>`).join("");
-    const saved = a.baseline_cost - a.expected_cost;
+      .bindTooltip(`Aim here · ${esc(club)}`, { permanent: true, direction: "left", className: "yd", offset: [-6, 0] });
+
+    // Where to aim, in one short line.
+    const approach = a.mode === "approach";
+    let aimText;
+    if (approach) {
+      const off = a.aim_offset_from_pin_yards ?? 0;
+      if (off < 2) aimText = "Aim straight at the flag";
+      else if (a.aim_side_of_line !== "on_line") aimText = `Aim ${yd(off)} yd ${a.aim_side_of_line} of the flag`;
+      else aimText = `Aim ${yd(off)} yd ${toAim.actual_yards < s.plays_like.actual_yards ? "short of" : "past"} the flag`;
+    } else {
+      aimText = a.aim_side_of_line === "on_line" ? `Aim down the middle, ${yd(a.distance_yards)} yd out`
+        : `Aim ${yd(Math.abs(a.aim_lateral_yards))} yd ${a.aim_side_of_line} of center, ${yd(a.distance_yards)} yd out`;
+    }
+    const hint = approach ? `Feels like ${yd(toAim.plays_like_yards)} yd. Your ${esc(club)} flies about ${yd(c.carry_yards)}.`
+      : s.club.out_of_range ? "Too far to reach the green, so set up your next shot." : "";
+
+    // Chances of where it ends up, best to worst.
+    const odds = Object.keys(LANDING).map((k) => [k, a.outcomes[k] || 0]).filter(([, v]) => v >= 0.01);
+    const bar = odds.map(([k, v]) => `<span style="flex:${v.toFixed(3)};background:${LANDING[k].color}" title="${LANDING[k].short} ${pct(v)}"></span>`).join("");
+    const legend = odds.map(([k, v]) => `<span><i class="dot" style="background:${LANDING[k].color}"></i>${LANDING[k].short} <b>${pct(v)}</b></span>`).join("");
+
+    // Compared with the obvious play.
+    const saved = a.baseline_cost - a.expected_cost, per10 = Math.round(saved * 10);
+    const baseClub = a.baseline.replace(/ straight down the hole line$/, "");
+    const straight = approach ? "aiming at the flag"
+      : baseClub === c.club || baseClub === a.club ? "aiming straight" : `${esc(clubName(baseClub))} straight`;
+    const compare = per10 >= 1 ? `Saves about ${per10} shot${per10 === 1 ? "" : "s"} per 10 compared with ${straight}.`
+      : saved > 0.005 ? `A little safer than ${straight}.`
+      : `${approach ? "Straight at the flag" : "Straight down the middle"} is the best play.`;
+
     $("#aimbox").innerHTML = `
-      <div><b>Aim:</b> <span class="club" style="font-size:16px">${esc(r.club.club)}</span> ${where}
-        <span class="muted">(plays ${yd(r.plays_like_to_aim.plays_like_yards)})</span></div>
-      <div class="row">${odds}</div>
-      <div class="muted" style="font-size:12.5px">${saved > 0.005 ? `About ${saved.toFixed(2)} strokes better on average than ${esc(a.baseline)}.` : `No better than ${esc(a.baseline)}: that's the play.`}
-        Yellow rings: where ~40% and ~85% of shots finish (spread ${yd(a.side_sd_yards)} yd side, ${yd(a.long_sd_yards)} yd long/short, ${a.dispersion_source === "default" ? "default" : "from your profile"}).</div>
-      ${r.notes.filter((n) => !n.startsWith("no dispersion data for")).map((n) => `<div class="note">${esc(n)}</div>`).join("")}`;
+      <div class="eyebrow">Your shot</div>
+      <div class="pick">${esc(club)}</div>
+      <div class="aimline">${aimText}.</div>
+      ${hint ? `<div class="hint">${hint}</div>` : ""}
+      <div class="bar" role="img" aria-label="Where it's likely to end up">${bar}</div>
+      <div class="legend">${legend}</div>
+      <div class="win"><span class="ic">✓</span><span>${compare}</span></div>
+      <div class="maphint">On the map: blue circle = where to aim, yellow rings = where most shots stop.</div>`;
+
+    const { plain, tech } = splitNotes(r.notes);
+    const explain = [
+      "Inner yellow ring: about 4 in 10 shots stop inside it. Outer ring: about 8 or 9 in 10.",
+      `Typical miss: ${yd(a.side_sd_yards)} yd left or right, ${yd(a.long_sd_yards)} yd long or short (${a.dispersion_source === "default" ? "a standard estimate until there are stats of your own" : "from your own stats"}).`,
+      approach && c.shorter && `For a bit shorter, use your ${clubName(c.shorter)}.`,
+      approach && c.longer && `For a bit longer, use your ${clubName(c.longer)}.`,
+    ].filter(Boolean);
+    if ($("#aimnotes")) $("#aimnotes").innerHTML = plain.map((n) => `<div class="note">${esc(n)}</div>`).join("");
+    if ($("#tech")) $("#tech").innerHTML = techDetails([...explain, ...shotTech, ...tech]);
   } catch (err) {
-    if ($("#aimbox")) $("#aimbox").innerHTML = `<span class="err">Aim: ${esc(err.message)}</span>`;
+    if ($("#aimbox")) $("#aimbox").innerHTML = `<span class="err">Couldn't work out where to aim: ${esc(err.message)}</span>`;
   }
 }
 
@@ -714,6 +966,336 @@ function addMsg(who, html, log = $("#log")) {
 }
 
 // ---- Rules official: the Rules of Golf assistant, told the hole and the lie from the map ----
+// ---- Bag & profile: edit the player's clubs, or import them from a launch-monitor / simulator CSV ----
+function setSubtitle(player, tee) {
+  $("#subtitle").innerHTML = `${esc(player)} · ${esc(tee || "default")} tees · <button type="button" class="linkbtn" id="profilebtn">Bag &amp; profile</button>`;
+  $("#profilebtn").onclick = openProfile;
+}
+
+const CLUB_COLS = [  // [field, header, title, step]
+  ["carry_yards", "Carry", "Typical (median) carry, yards", "1"],
+  ["total_yards", "Total", "Carry + roll, yards", "1"],
+  ["apex_ft", "Apex ft", "Peak height, feet: used for wind", "1"],
+  ["land_angle_deg", "Land °", "Descent angle: used for up/downhill", "0.1"],
+  ["launch_deg", "Launch °", "Launch angle for the ball-flight model", "0.1"],
+  ["spin_rpm", "Spin", "Spin rate, rpm, for the ball-flight model", "10"],
+  ["carry_sd_yards", "Long/short ±", "Carry spread: 1 standard deviation, yards (about 2 in 3 shots within it)", "0.1"],
+  ["side_sd_yards", "Left/right ±", "Side spread: 1 standard deviation, yards", "0.1"],
+  ["side_bias_yards", "Avg miss", "Average side miss, yards: + right, − left", "0.1"],
+];
+const prof = { data: null, imported: null, fromImport: false, dirty: false, csv: null, filename: null };
+
+async function openProfile() {
+  const dlg = $("#profile");
+  $("#pbody").innerHTML = `<p class="muted"><span class="spin"></span> Loading profile…</p>`;
+  setPStatus("");
+  dlg.showModal();
+  try {
+    const r = await api("/api/profile");
+    Object.assign(prof, { data: r.profile, imported: null, fromImport: false, dirty: false, csv: null, filename: null });
+    $("#ppath").textContent = r.path || "";
+    renderProfile(r);
+  } catch (e) { $("#pbody").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+function setPStatus(text, err = false) { const s = $("#pstatus"); s.textContent = text; s.classList.toggle("err", err); }
+const numVal = (v) => (v === "" || v == null ? "" : String(v));
+const fld = (label, id, value, type = "text", extra = "") =>
+  `<label>${label}<input type="${type}" id="${id}" value="${esc(numVal(value))}" ${extra}></label>`;
+
+function renderProfile(r) {
+  const p = prof.data, m = p.carries_measured || {};
+  const imp = prof.imported;
+  const lastImport = prof.importForm || {};
+  const banner = imp ? `<div class="pbanner"><b>Preview:</b> ${Object.keys(imp).length} club${Object.keys(imp).length === 1 ? "" : "s"} from ${esc(r.source)}
+      (highlighted). Nothing is saved until you press <b>Save profile</b>.
+      <div class="pnote">Read as: ${Object.entries(r.units || {}).map(([k, v]) => `${esc(k)} ${esc(v)}`).join(" · ")}</div>
+      ${r.notes?.length ? `<ul>${r.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}</div>` : "";
+  const rows = p.clubs.map((c, i) => clubRow(c, i, imp && imp[c.name])).join("");
+  $("#pbody").innerHTML = `
+    <div class="pimport">
+      <h3>Import a session <small>CSV from TrackMan, Garmin R10, Rapsodo or a simulator</small></h3>
+      <div class="pgrid">
+        <label>Session file<input type="file" id="pfile" accept=".csv,text/csv,text/plain"></label>
+        ${fld("Elevation there (m)", "pi-elev", lastImport.elevation_m, "number", 'step="1" placeholder="e.g. 1500"')}
+        ${fld("Temperature (°C)", "pi-temp", lastImport.temp_c, "number", 'step="1" placeholder="e.g. 20"')}
+        ${fld("Where (optional)", "pi-where", lastImport.where, "text", 'placeholder="R10, Cedar Hills range"')}
+      </div>
+      <p class="pnote">Simulator or TrackMan "normalized" numbers: enter what it's set to (sea level is 0 m), not the room.</p>
+      <div class="row2">
+        <label><input type="checkbox" id="pi-merge" ${lastImport.merge === false ? "" : "checked"}> Keep clubs that aren't in the file</label>
+        <details><summary>Numbers look wrong?</summary><div class="popts">
+          <label>Distances<select id="pi-dist"><option value="">From the file</option><option value="yd">Yards</option><option value="m">Meters</option></select></label>
+          <label>Apex height<select id="pi-height"><option value="">From the file</option><option value="ft">Feet</option><option value="yd">Yards</option><option value="m">Meters</option></select></label>
+          <label class="chk"><input type="checkbox" id="pi-left"> Side numbers: + means left</label>
+        </div></details>
+        <button class="btn" type="button" id="pi-go">Preview import</button>
+      </div>
+      ${banner}
+    </div>
+    <div class="pimport">
+      <h3>Learn from my rounds <small>shots logged with "Track this round"</small></h3>
+      <p class="pnote">Blends your full shots from the tee or fairway (50+ yd, distances adjusted to standard air) into
+        the numbers below. Each club's current numbers count as 10 shots, so one round nudges them and a season replaces them.</p>
+      <div class="row2"><button class="btn" type="button" id="pl-go">Preview from logged shots</button></div>
+    </div>
+
+    <h3>Player</h3>
+    <div class="pgrid">
+      ${fld("Name", "p-name", p.name)}
+      ${fld("Tee set", "p-tee", p.tee_set, "text", 'placeholder="white"')}
+      ${fld("Home course", "p-home", p.home_course)}
+    </div>
+
+    <h3>Where these numbers were measured <small>so plays-like distances don't count altitude twice</small></h3>
+    <div class="pgrid">
+      ${fld("Elevation (m)", "m-elev", m.elevation_m, "number", 'step="1"')}
+      ${fld("Temperature (°C)", "m-temp", m.temperature_c, "number", 'step="1"')}
+      ${fld("Humidity (%)", "m-hum", m.relative_humidity_pct, "number", 'step="1" min="0" max="100"')}
+      ${fld("Description", "m-desc", m.description)}
+    </div>
+
+    <h3>Clubs <small>typical shots, not your best · hover a heading for what it means</small></h3>
+    <div class="ptable-wrap"><table class="clubs">
+      <thead><tr><th>Club</th>${CLUB_COLS.map(([, h, t]) => `<th><abbr title="${esc(t)}">${h}</abbr></th>`).join("")}<th></th><th></th></tr></thead>
+      <tbody id="pclubs">${rows}</tbody></table></div>
+    <div class="actions" style="margin-top:8px"><button class="btn" type="button" id="paddclub">+ Add club</button></div>
+    ${r.warnings?.length ? `<div class="pwarn"><b>Missing:</b><ul>${r.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>` : ""}`;
+
+  if (lastImport.distance_units) $("#pi-dist").value = lastImport.distance_units;
+  if (lastImport.height_units) $("#pi-height").value = lastImport.height_units;
+  if (lastImport.left_positive) $("#pi-left").checked = true;
+  $("#pfile").onchange = async (e) => {
+    const f = e.target.files[0];
+    prof.csv = f ? await f.text() : null; prof.filename = f ? f.name : null;
+  };
+  $("#pi-go").onclick = previewImport;
+  $("#pl-go").onclick = previewLearn;
+  $("#paddclub").onclick = () => {
+    prof.data = collectProfile(); prof.data.clubs.push({ name: "", carry_yards: null, side_bias_yards: 0 });
+    prof.dirty = true; renderProfile({ ...r, warnings: [] });
+    const inputs = $("#pclubs").querySelectorAll("tr:last-child input"); inputs[0]?.focus();
+  };
+  $("#pclubs").onclick = (e) => {
+    const b = e.target.closest(".del"); if (!b) return;
+    prof.data = collectProfile(); prof.data.clubs.splice(Number(b.dataset.i), 1);
+    prof.dirty = true; renderProfile({ ...r, warnings: [] });
+  };
+  $("#pbody").oninput = (e) => { if (!e.target.closest(".pimport")) { prof.dirty = true; setPStatus("Unsaved changes"); } };
+}
+
+function clubRow(c, i, shots) {
+  const cell = ([k, , , step]) => `<td class="n"><input type="number" step="${step}" data-k="${k}" value="${esc(numVal(c[k] === 0 && k !== "side_bias_yards" ? "" : c[k]))}"></td>`;
+  return `<tr data-i="${i}" class="${shots ? "new" : ""}"><td><input type="text" data-k="name" value="${esc(c.name)}" placeholder="7i" style="min-width:72px"></td>
+    ${CLUB_COLS.map(cell).join("")}
+    <td class="shots">${shots ? `${shots.shots} shots${shots.dropped ? ` (−${shots.dropped})` : ""}` : ""}</td>
+    <td><button class="del" type="button" data-i="${i}" title="Remove this club" aria-label="Remove ${esc(c.name || "club")}">✕</button></td></tr>`;
+}
+
+function collectProfile() {
+  const num = (id) => { const v = $(id).value.trim(); return v === "" ? null : Number(v); };
+  const txt = (id) => $(id).value.trim() || null;
+  const elev = num("#m-elev"), temp = num("#m-temp");
+  const clubs = [...$("#pclubs").querySelectorAll("tr")].map((tr) => {
+    const c = {};
+    tr.querySelectorAll("input").forEach((inp) => {
+      const k = inp.dataset.k, v = inp.value.trim();
+      c[k] = k === "name" ? v : v === "" ? null : Number(v);
+    });
+    if (c.side_bias_yards == null) c.side_bias_yards = 0;
+    return c;
+  });
+  return {
+    name: txt("#p-name") || "me", tee_set: txt("#p-tee"), home_course: txt("#p-home"),
+    carries_measured: elev == null && temp == null ? null
+      : { elevation_m: elev, temperature_c: temp, relative_humidity_pct: num("#m-hum") ?? 50, description: txt("#m-desc") },
+    clubs,
+  };
+}
+
+async function previewImport() {
+  if (!prof.csv) { setPStatus("Choose a CSV file first.", true); return; }
+  const num = (id) => { const v = $(id).value.trim(); return v === "" ? null : Number(v); };
+  const form = {
+    elevation_m: num("#pi-elev"), temp_c: num("#pi-temp"), where: $("#pi-where").value.trim(),
+    merge: $("#pi-merge").checked, distance_units: $("#pi-dist").value, height_units: $("#pi-height").value,
+    left_positive: $("#pi-left").checked,
+  };
+  if (form.elevation_m == null || form.temp_c == null) {
+    setPStatus("Enter the elevation and temperature the shots were hit in (or the simulator's setting).", true); return;
+  }
+  setPStatus("Reading the file…");
+  try {
+    const r = await api("/api/profile/import", { ...form, csv: prof.csv, filename: prof.filename, base: form.merge ? collectProfile() : null });
+    Object.assign(prof, { data: r.profile, imported: r.imported, fromImport: true, dirty: true, importForm: form });
+    renderProfile(r);
+    setPStatus("Preview ready: check it, then save.");
+  } catch (e) { setPStatus(e.message, true); }
+}
+
+async function previewLearn() {
+  setPStatus("Reading your rounds…");
+  try {
+    const r = await api("/api/profile/learn", { base: collectProfile() });
+    Object.assign(prof, { data: r.profile, imported: r.imported, fromImport: false, dirty: true });
+    renderProfile(r);
+    setPStatus("Preview ready: check it, then save.");
+  } catch (e) { setPStatus(e.message, true); }
+}
+
+async function saveProfile() {
+  setPStatus("Saving…");
+  try {
+    const r = await api("/api/profile", { profile: collectProfile(), from_import: prof.fromImport });
+    prof.dirty = false;
+    $("#profile").close();
+    setSubtitle(r.player, r.tee_set);
+    loadRound();  // the tracker's club list follows the bag
+    state.data.player = r.player; state.data.tee_set = r.tee_set;
+    if (state.hole) state.ball ? shot(state.ball) : loadOverview(state.hole);  // redo the numbers with the new bag
+    addMsg("caddie", md(`Saved your bag (${r.profile.clubs.length} clubs). Shot advice uses it from now on.`));
+  } catch (e) { setPStatus(e.message, true); }
+}
+
+function closeProfile(e) {
+  if (prof.dirty && !confirm("Close without saving your changes?")) { e?.preventDefault(); return false; }
+  prof.dirty = false; prof.importForm = null;
+  return true;
+}
+$("#psave").onclick = saveProfile;
+$("#pcancel").onclick = () => { if (closeProfile()) $("#profile").close(); };
+$("#profile").addEventListener("cancel", (e) => closeProfile(e));  // Esc
+$("#profile").querySelector(".phead").addEventListener("submit", (e) => { e.preventDefault(); if (closeProfile()) $("#profile").close(); });
+
+// ---- shot tracking, live on the phone: log each shot where it's hit; the next one measures it ----
+const LIES = { "": "Lie: auto", tee: "Tee", fairway: "Fairway", rough: "Rough", bunker: "Bunker" };
+async function loadRound() {
+  try { const r = await api("/api/round"); state.round = r.round; state.clubs = r.clubs; renderTracker(); } catch (e) { /* tracker stays hidden */ }
+}
+
+function getFix() {
+  return new Promise((ok, fail) => navigator.geolocation.getCurrentPosition(
+    (p) => ok({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, gps: true }),
+    (e) => fail(new Error(`Couldn't get your location: ${e.message}`)),
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
+}
+
+// Where the ball is now: a fresh mark (GPS or map) if there is one, else a GPS fix, else ask for a tap.
+async function ballNow() {
+  if (state.ball && !state.ballLogged) return state.ball;
+  if (canLocate) return getFix();
+  throw new Error(`${TAP} the map where the ball is first.`);
+}
+
+function shotLine(s) {
+  const dist = s.actual_yards != null ? `${yd(s.actual_yards)} yd${s.standard_yards != null && Math.abs(s.standard_yards - s.actual_yards) >= 2 ? ` <span class="muted">(${yd(s.standard_yards)} in normal air)</span>` : ""}`
+    : s.end_how ? `<span class="muted">not measured</span>` : `<span class="muted">in the air</span>`;
+  const side = s.side_yards != null && Math.abs(s.side_yards) >= 2 ? ` · ${yd(Math.abs(s.side_yards))} ${s.side_yards > 0 ? "right" : "left"}` : "";
+  return `<li class="${s.excluded ? "x" : ""}"><span><b>${esc(clubName(s.club))}</b> · ${dist}${side}${s.lie !== "tee" && s.lie !== "fairway" ? ` · from ${esc(s.lie)}` : ""}</span>
+    <button type="button" class="linkbtn" data-x="${esc(s.id)}" data-on="${s.excluded ? 0 : 1}">${s.excluded ? "Use" : "Skip"}</button></li>`;
+}
+
+function renderTracker() {
+  const el = $("#tracker");
+  if (!el || !state.clubs) return;
+  const r = state.round;
+  if (!r) {
+    el.innerHTML = `<div class="trk off"><button type="button" class="linkbtn" id="trk-start">Track this round</button>
+      <span class="muted">: log each shot to learn your real distances and misses.</span></div>`;
+    $("#trk-start").onclick = () => roundAction("start");
+    return;
+  }
+  const open = r.shots.find((s) => s.id === r.open_shot);
+  const here = r.shots.filter((s) => s.hole === state.hole);
+  const pick = state.trkClub && state.clubs.includes(state.trkClub) ? state.trkClub
+    : state.aim && state.clubs.includes(state.aim.club) ? state.aim.club : state.clubs[0];
+  const from = state.ball && !state.ballLogged
+    ? (state.ball.gps ? `your location (±${Math.round(state.ball.acc || 0)} m)` : "the ball marked on the map")
+    : state.ball || (open && canLocate) ? (canLocate ? "your location (found when you tap)" : "nowhere yet: mark the ball first") : "the tee";
+  el.innerHTML = `<div class="trk">
+    <div class="trk-head"><span><b>Tracking</b> <span class="muted">· ${r.shots.length} shot${r.shots.length === 1 ? "" : "s"}</span></span>
+      <span>${r.shots.length ? `<button type="button" class="linkbtn" id="trk-undo">Undo last</button> · ` : ""}<button type="button" class="linkbtn" id="trk-end">End round</button></span></div>
+    ${state.trkMsg ? `<div class="trk-msg">${state.trkMsg}</div>` : ""}
+    ${open ? `<div class="trk-air">Your ${esc(clubName(open.club))}${open.hole !== state.hole ? ` (hole ${esc(open.hole)})` : ""} is in the air. At the ball, log your next shot or say where it finished.</div>` : ""}
+    <div class="trk-row">
+      <select id="trk-club" aria-label="Club">${state.clubs.map((c) => `<option value="${esc(c)}" ${c === pick ? "selected" : ""}>${esc(clubName(c))}</option>`).join("")}</select>
+      <select id="trk-lie" aria-label="Lie">${Object.entries(LIES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
+      <button type="button" class="btn primary" id="trk-hit">Hit ${esc(clubName(pick))}</button>
+    </div>
+    <div class="trk-sub"><span class="muted">From ${from}.</span>
+      ${state.aim ? `<label><input type="checkbox" id="trk-follow" checked> Aimed at the blue circle</label>` : ""}</div>
+    ${open ? `<div class="trk-row"><button type="button" class="btn" id="trk-green">Ball's on the green</button><button type="button" class="btn" id="trk-holed">Holed it</button></div>` : ""}
+    ${here.length ? `<ul class="trk-list">${here.map(shotLine).join("")}</ul>` : ""}
+  </div>`;
+  $("#trk-club").onchange = (e) => { state.trkClub = e.target.value; $("#trk-hit").textContent = `Hit ${clubName(e.target.value)}`; };
+  $("#trk-hit").onclick = logHit;
+  $("#trk-end").onclick = () => { if (confirm("End this round? Its shots stay saved for learning.")) roundAction("end"); };
+  if ($("#trk-undo")) $("#trk-undo").onclick = () => shotAction("undo", {});
+  if ($("#trk-green")) $("#trk-green").onclick = () => finishShot("on_green");
+  if ($("#trk-holed")) $("#trk-holed").onclick = () => finishShot("holed");
+  el.querySelectorAll("[data-x]").forEach((b) => (b.onclick = () => shotAction("update", { id: b.dataset.x, excluded: b.dataset.on === "1" })));
+}
+
+function measuredText(m) {
+  if (!m || m.actual_yards == null) return "";
+  const std = m.standard_yards != null && Math.abs(m.standard_yards - m.actual_yards) >= 2 ? ` (${yd(m.standard_yards)} in normal air)` : "";
+  const side = m.side_yards != null && Math.abs(m.side_yards) >= 2 ? `, ${yd(Math.abs(m.side_yards))} yd ${m.side_yards > 0 ? "right" : "left"} of the aim` : "";
+  return `${esc(clubName(m.club))}: ${yd(m.actual_yards)} yd${std}${side}.`;
+}
+
+async function trackerBusy(fn) {
+  const btns = $("#tracker")?.querySelectorAll("button, select") || [];
+  btns.forEach((b) => (b.disabled = true));
+  try { await fn(); } catch (e) { state.trkMsg = `<span class="err">${esc(e.message)}</span>`; }
+  renderTracker();
+}
+
+function applyRound(r) {
+  state.round = r.round; state.clubs = r.clubs || state.clubs;
+}
+
+async function roundAction(action) {
+  await trackerBusy(async () => {
+    applyRound(await api("/api/round", { action }));
+    state.trkMsg = action === "start" ? "Round started. Before each shot: Hit [club]. The next shot measures the last one." : "Round ended and saved.";
+  });
+}
+
+async function shotAction(kind, body) {
+  await trackerBusy(async () => {
+    const r = await api(`/api/shots/${kind}`, body);
+    applyRound(r);
+    state.trkMsg = kind === "undo" ? "Undone." : "";
+  });
+}
+
+async function logHit() {
+  await trackerBusy(async () => {
+    const club = $("#trk-club").value, lie = $("#trk-lie").value;
+    // A ball in the air and none marked yet: we're at it, so use GPS. Nothing in the air and nothing marked: the tee.
+    const pos = state.ball ? await ballNow() : state.round?.open_shot && canLocate ? await getFix() : null;
+    const body = { hole: state.hole, club, lie: lie || null, followed_aim: $("#trk-follow") ? $("#trk-follow").checked : false };
+    if (pos) Object.assign(body, { lat: pos.lat, lon: pos.lon, accuracy_m: pos.gps ? pos.acc : null });
+    if (state.aim && body.followed_aim) Object.assign(body, { aim_lat: state.aim.lat, aim_lon: state.aim.lon });
+    const r = await api("/api/shots/hit", body);
+    applyRound(r);
+    if (pos) state.ball = pos;
+    state.ballLogged = true; state.trkClub = null;
+    const m = measuredText(r.measured);
+    state.trkMsg = `${m ? `Last shot: ${m} ` : ""}Logged ${esc(clubName(club))}. At your ball: ${canLocate ? "Use my location" : `${TAP.toLowerCase()} the map`}.`;
+  });
+}
+
+async function finishShot(how) {
+  await trackerBusy(async () => {
+    const pos = how === "holed" ? null : await ballNow();
+    const r = await api("/api/shots/finish", { how, ...(pos ? { lat: pos.lat, lon: pos.lon, accuracy_m: pos.gps ? pos.acc : null } : {}) });
+    applyRound(r);
+    if (pos) { state.ball = pos; state.ballLogged = true; }
+    state.trkMsg = `${measuredText(r.measured)} ${how === "holed" ? "In the hole!" : "Putts aren't tracked."}`;
+  });
+}
+
 function setMode(mode) {
   state.mode = mode;
   $("#chat").dataset.mode = mode;
@@ -895,7 +1477,7 @@ $("#newchat").onclick = async () => {
   const d = state.data;
   $("#title").textContent = d.name || "Course";
   setupCourseMenu(d);
-  $("#subtitle").textContent = `${d.player} · ${d.tee_set || "default"} tees`;
+  setSubtitle(d.player, d.tee_set);
   $("#chatname").textContent = d.chat ? d.chat : "chat off";
   showModes();
   const button = (label, title, onclick, ref) => {
@@ -917,10 +1499,10 @@ $("#newchat").onclick = async () => {
   window.addEventListener("resize", () => {
     if (Math.abs(innerWidth - lastWidth) < 40) return;
     lastWidth = innerWidth;
-    drawBar.render();
     if (state.hole) fitHole(state.hole);
   });
   setMode("caddie");
+  loadRound();
   drawCourse();
   selectHole(d.holes[0].ref);
   addMsg("caddie", md(`Pick a hole, ${TAP.toLowerCase()} the map where your ball is, or just ask, e.g. **"what's the play on 3?"**`));

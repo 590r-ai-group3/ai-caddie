@@ -12,16 +12,20 @@ breakdown sums to the total:
 3. Air. The ball flies (rho_ref / rho) ** k times as far as in the air the
    player's carries were measured in.
 
-These are rules, not a ball-flight model. The coefficients are PlaysLikeConfig
-fields, with their sources, so they can be tuned or replaced by a trajectory
-model later without changing callers.
+plays_like() is the rules version. plays_like_flight() gets the same three
+adjustments from the ball-flight model (flight.py) instead: the club is
+"hit" at the speed that carries its profile distance in the reference air, then
+flown in today's air, wind and landing height. PlaysLikeConfig.model picks one;
+the rules remain the fallback when a club has no launch data.
 """
 from __future__ import annotations
 
 import math
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from .flight import Launch, default_launch_angle_spin, simulate, speed_for_carry
 from .player import Club, PlayerProfile
 
 M_PER_YD = 0.9144
@@ -40,9 +44,12 @@ class PlaysLikeConfig(BaseModel):
     tailwind_pct_per_mph: float = 0.5
     # Used when the club has no land_angle_deg. 45 deg = 1 yd per yd of rise.
     default_land_angle_deg: float = 45.0
+    # "flight": ball-flight model where the club has launch data (profile or LPGA default); else rules.
+    model: Literal["flight", "rules"] = "flight"
 
 
 class PlaysLike(BaseModel):
+    model: Literal["flight", "rules"] = "rules"
     actual_yards: float  # horizontal, ball to target
     elevation_change_ft: float  # + target higher
     land_angle_deg: float
@@ -52,6 +59,8 @@ class PlaysLike(BaseModel):
     wind_yards: float
     air_yards: float
     plays_like_yards: float  # = actual + elevation + wind + air
+    drift_yards: float | None = None  # flight model: crosswind drift at the target, + right
+    apex_ft: float | None = None  # flight model: peak height in today's conditions
 
 
 def plays_like(
@@ -81,6 +90,59 @@ def plays_like(
         wind_yards=round(wind, 1),
         air_yards=round(total - flat - wind, 1),
         plays_like_yards=round(total, 1),
+    )
+
+
+def club_launch(club: Club, reference_density_kg_m3: float) -> tuple[Launch, str] | None:
+    """Launch for the flight model: profile launch/spin (or LPGA averages), speed matched to carry."""
+    la, spin, src = club.launch_deg, club.spin_rpm, "profile"
+    if la is None or spin is None:
+        d = default_launch_angle_spin(club.name)
+        if d is None:
+            return None
+        la = la if la is not None else d[0]
+        spin = spin if spin is not None else d[1]
+        src = f"TrackMan LPGA average for {d[2]}"
+    return Launch(speed_for_carry(club.carry_yards, la, spin, reference_density_kg_m3), la, spin), src
+
+
+def plays_like_flight(
+    actual_yards: float,
+    elevation_change_m: float,
+    head_10m_ms: float,
+    cross_10m_ms: float,
+    air_density_kg_m3: float,
+    reference_density_kg_m3: float,
+    launch: Launch,
+    headwind_mph: float,
+    alpha: float,
+) -> PlaysLike:
+    """Plays-like from the flight model. Raises ValueError if the ball can't reach the target height.
+
+    The club's carry is simulated in the reference air (c0), today's air (c_air), plus wind
+    (c_wind) and plus the landing height (c_elev). Elevation is a distance offset; air and wind
+    scale the distance. headwind_mph (at apex, from the conditions) is only reported.
+    """
+    c0 = simulate(launch, reference_density_kg_m3).carry_yards
+    c_air = simulate(launch, air_density_kg_m3).carry_yards
+    c_wind = simulate(launch, air_density_kg_m3, head_10m_ms, cross_10m_ms, alpha=alpha).carry_yards
+    f = simulate(launch, air_density_kg_m3, head_10m_ms, cross_10m_ms, elevation_change_m, alpha)
+    flat_needed = actual_yards - (f.carry_yards - c_wind)  # uphill: lands short, so it needs more
+    total = flat_needed * c0 / c_wind
+    wind = flat_needed * (c0 / c_wind - c0 / c_air)
+    return PlaysLike(
+        model="flight",
+        actual_yards=round(actual_yards, 1),
+        elevation_change_ft=round(elevation_change_m / M_PER_FT, 1),
+        land_angle_deg=round(f.land_angle_deg, 1),
+        headwind_mph=round(headwind_mph, 1),
+        air_ratio=round(air_density_kg_m3 / reference_density_kg_m3, 4),
+        elevation_yards=round(flat_needed - actual_yards, 1),
+        wind_yards=round(wind, 1),
+        air_yards=round(total - flat_needed - wind, 1),
+        plays_like_yards=round(total, 1),
+        drift_yards=round(f.lateral_m / M_PER_YD * actual_yards / f.carry_yards, 1),
+        apex_ft=round(f.apex_m / M_PER_FT),
     )
 
 

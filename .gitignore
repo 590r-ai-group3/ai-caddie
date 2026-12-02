@@ -17,6 +17,10 @@ data/raw/*
 data/processed/*
 !data/processed/.gitkeep
 logs/
+# Logged rounds (shot positions from the caddie UI): personal data
+data/shots/
+evals/reports/*
+!evals/reports/.gitkeep
 
 # OS
 .DS_Store
@@ -24,3 +28,6 @@ logs/
 # Eval runs: full transcripts and rules eval output (the caddie .md summaries are kept)
 evals/reports/**/*.json
 evals/reports/rules-*
+
+# Presentation decks
+docs/*.pptx

@@ -41,9 +41,14 @@ Both parts are built and merged: the **rules assistant** (Part 1) and the **AI c
 
 ```bash
 uv sync
-uv run python -m ai_caddie.caddie.ui                  # map + chat at http://127.0.0.1:8765
+uv run caddie doctor                                  # what the Rules assistant still needs (API key, Ollama models, PDFs)
+uv run caddie rules ask "My ball is in a penalty area next to a cart path, what are my options?" --sources
+uv run python -m ai_caddie.caddie.ui                  # caddie map + chat at http://127.0.0.1:8765
 uv run python -m ai_caddie.caddie.ui --phone          # also open it from a phone on the same Wi-Fi
 uv run python -m ai_caddie.caddie.agent.cli shot --hole 4 --yards-out 160 --offset -8   # one tool, JSON out
+uv run caddie player import session.csv --into data/players/me.yaml -o data/players/me.yaml --overwrite \
+    --elevation-m 1500 --temp-c 20 --where "R10, Cedar Hills range"   # clubs from a launch-monitor/sim CSV
+# Shot tracking: in the UI, Shot panel > "Track this round"; then Bag & profile > "Learn from my rounds" (rounds in data/shots/)
 uv run caddie rules ingest --no-index                 # once: the Rules PDF -> data/processed/ (see Setup checklist)
 uv run pytest -q                                      # 170 tests
 ```
@@ -57,14 +62,14 @@ In Claude Code, opened at the repo root, `/caddie what's the play on 3?` runs th
 | M0 scaffold | Done: uv project, `caddie` console command, `.env.example`, `config/`. |
 | M1 LLM layer | Two of them for now: the rules assistant's `ai_caddie/llm/` (router, fallback, call log) and the caddie's `caddie/llm.py` (Ollama, API, Claude Code). The caddie UI runs rules answers through the caddie's layer (`ChatModelClient`) so one `--model` style works for both. |
 | M2–M5 rules RAG | Built (see [Setup checklist](#setup-checklist)). Parsed against the real 2023 Rules PDF: all 25 Rules, 134 definitions, 0 unresolved cross-references. No Official Guide yet, so no Interpretations; the dense index and the gold-set eval haven't been run here. |
-| M6 physics | Done, in different modules from the spec (below). Coefficients live in `PlaysLikeConfig` / `StrategyConfig`, not `config/physics.yaml`; mypy not run. |
+| M6 physics | Done, in different modules from the spec (below), plus a ball-flight model (`caddie/flight.py`: drag, spin lift, wind by height, air density) fitted to TrackMan's 2023 tour averages, which now drives plays-like and wind drift. Coefficients live in `FlightCoefficients` / `PlaysLikeConfig` / `StrategyConfig`, not `config/physics.yaml`; mypy not run. |
 | M7 course data | Done for 2 courses (Cedar Hills, Augusta) including overrides, doglegs and hazards; spec asks for 3. |
 | M8 conditions + player | Done, plus 1 m USGS lidar elevation (the spec planned Open-Meteo elevation, which is too coarse for golf). |
 | M9 sub-agents | Built differently: five code tools shared by a single agent and a sequential pipeline of narrow agents (intake, strategist, writer), instead of course/conditions/player LLM sub-agents. |
 | M10 strategy | Done in the pipeline: aim recommender, typed `Decision`, number-grounding guardrail, `--explain` trace, LangSmith tracing, plan approval and competition mode. Missing: FastAPI caddie endpoints (the API serves `/rules/ask` only; the caddie runs through the web UI's own server). |
 | M11 caddie eval | Partly: the compare harness (`caddie/compare/`) scores club, position, grounding, time and tokens on 14 scenarios and a 12-question round (`data/eval/caddie_*.yaml`). The spec's 20+ frozen-OSM fixtures and aim-side check aren't built. |
 
-**Where it differs from the spec**
+**Where the caddie differs from the spec**
 
 - **Layout.** Physics is spread across `caddie/conditions/physics.py` (air density, wind at height), `caddie/plays_like.py` (plays-like and club choice) and `caddie/course/strategy.py` (dispersion and aim recommender), not a `caddie/physics/` package. Elevation is its own package, `caddie/elevation/`.
 - **Agents.** No course, conditions or player sub-agents: the five tools (`hole_overview`, `shot`, `aim`, `bag`, `conditions`, in `caddie/agent/tools.py`) already return typed, code-computed reports. Instead of a strategy agent orchestrating sub-agents, code orchestrates a fixed sequence of narrow agents (below); the single tool-calling agent is kept as the baseline. The rules assistant is reached as a Rules official from the UI and from the pipeline's `rules` intent rather than as an `ask_rules_agent` tool.

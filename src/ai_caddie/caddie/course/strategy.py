@@ -11,8 +11,9 @@ candidate with the lowest mean cost wins.
 - Tee / lay-up (out of range): each club is tried at its own distance across
   an arc of directions; cost is the landing type plus the distance still left.
 
-Crosswind (optional `wind`) moves every sample sideways by a rule-of-thumb
-drift for that club and direction, so the best target shifts upwind and the
+Crosswind (optional `wind`) moves every sample sideways by the drift for that
+club and direction (from the ball-flight model when the club has launch data,
+else a rule of thumb), so the best target shifts upwind and the
 reported ellipses show where the balls finish, not where they were aimed.
 
 The stroke costs are rough strokes-gained-style penalties (StrategyConfig),
@@ -32,6 +33,7 @@ from shapely.ops import unary_union
 
 from ..conditions.models import MPH_PER_MS
 from ..conditions.physics import WIND_ALPHA_OPEN, effective_wind
+from ..flight import Launch, simulate
 from ..player import Club, PlayerProfile
 from .models import Course, FeatureKind, Hole
 
@@ -65,8 +67,8 @@ class StrategyConfig(BaseModel):
     # Crosswind drift as % of shot distance per mph of crosswind (averaged up to the club's apex).
     # Published rules of thumb disagree a lot: ~0.25 to ~1.5 yd per mph on a 150 yd shot
     # (golf wind calculators; "10 mph moves a 250 yd drive 10-15 yd" from launch-monitor data).
-    # 0.6% (0.9 yd/mph at 150 yd, 15 yd for a 250 yd drive in 10 mph) sits mid-range. Replace it
-    # with a ball-flight model or measured drift when available.
+    # 0.6% (0.9 yd/mph at 150 yd, 15 yd for a 250 yd drive in 10 mph) sits mid-range. Only used
+    # for clubs without launch data; otherwise the ball-flight model gives the drift.
     crosswind_drift_pct_per_mph: float = 0.6
     grid_m: float = 2.0  # approach candidate spacing
     arc_deg: float = 24.0  # tee/lay-up: +/- this many degrees around the hole direction
@@ -78,6 +80,9 @@ class AimWind(BaseModel):
     from_deg: float  # true bearing the wind blows from
     speed_10m_ms: float
     alpha: float = WIND_ALPHA_OPEN
+    # For ball-flight drift: today's air density and each club's launch (None = use the rule).
+    density_kg_m3: float | None = None
+    launches: dict[str, Launch] | None = None
 
 
 class Outcomes(BaseModel):
@@ -145,6 +150,11 @@ class _Ground:
         return out
 
 
+def ground_at(hole: Hole, point: Point) -> LandingKind:
+    """What the mapped ground is at one point of this hole (unmapped ground counts as rough)."""
+    return _Ground(hole).classify(np.array([point.x]), np.array([point.y]))[0]
+
+
 def _dispersion(club: Club, dist_yd: float, cfg: StrategyConfig) -> tuple[float, float, float, bool]:
     if club.side_sd_yards is not None and club.carry_sd_yards is not None:
         return club.side_sd_yards, club.carry_sd_yards, club.side_bias_yards, True
@@ -204,6 +214,18 @@ class _Drift:
         # True bearing of the local +y axis here (local grid north vs true north).
         self.north = course.projector.true_bearing(ball, Point(ball.x, ball.y + 100.0)) if wind else 0.0
         self.no_apex: set[str] = set()
+        self._per_ms: dict[str, float] = {}  # club -> lateral metres per metre of carry per m/s of 10 m crosswind
+        self.used_rule: set[str] = set()
+
+    def _flight_per_ms(self, club: Club) -> float | None:
+        w = self.wind
+        launch = (w.launches or {}).get(club.name) if w else None
+        if w is None or launch is None or w.density_kg_m3 is None:
+            return None
+        if club.name not in self._per_ms:
+            f = simulate(launch, w.density_kg_m3, cross_10m_ms=w.speed_10m_ms, alpha=w.alpha)
+            self._per_ms[club.name] = f.lateral_m / f.carry_m / w.speed_10m_ms
+        return self._per_ms[club.name]
 
     def crosswind_mph(self, club: Club, dx: float, dy: float) -> float:
         if self.wind is None or self.wind.speed_10m_ms <= 0:
@@ -217,6 +239,14 @@ class _Drift:
 
     def metres(self, club: Club, ball: Point, aim: tuple[float, float]) -> float:
         dx, dy = aim[0] - ball.x, aim[1] - ball.y
+        if self.wind is None or self.wind.speed_10m_ms <= 0:
+            return 0.0
+        per_ms = self._flight_per_ms(club)
+        if per_ms is not None:  # flight drift scales with the crosswind component for this direction
+            bearing = math.degrees(math.atan2(dx, dy)) + self.north
+            cross_10m = -self.wind.speed_10m_ms * math.sin(math.radians(self.wind.from_deg - bearing))
+            return per_ms * cross_10m * math.hypot(dx, dy)
+        self.used_rule.add(club.name)
         return self.cfg.crosswind_drift_pct_per_mph / 100 * self.crosswind_mph(club, dx, dy) * math.hypot(dx, dy)
 
 
@@ -314,9 +344,10 @@ def best_aim(
     cross = drift.crosswind_mph(approach_club, aim[0] - ball.x, aim[1] - ball.y)
     drift_m = drift.metres(approach_club, ball, aim)
     if abs(drift_m) >= M_PER_YD:
+        how = (f"rule-of-thumb drift, {cfg.crosswind_drift_pct_per_mph}% of distance per mph"
+               if approach_club.name in drift.used_rule else "ball-flight model")
         notes.append(f"aim allows for the crosswind ({abs(cross):.0f} mph): it should move the ball about "
-                     f"{abs(drift_m) / M_PER_YD:.0f} yd {'right' if drift_m > 0 else 'left'} of the aim point "
-                     f"(rule-of-thumb drift, {cfg.crosswind_drift_pct_per_mph}% of distance per mph)")
+                     f"{abs(drift_m) / M_PER_YD:.0f} yd {'right' if drift_m > 0 else 'left'} of the aim point ({how})")
     if drift.no_apex:
         notes.append(f"no apex_ft for {', '.join(sorted(drift.no_apex))}: crosswind not applied for those clubs")
     if not from_profile:

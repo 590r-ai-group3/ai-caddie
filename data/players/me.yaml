@@ -26,8 +26,17 @@
 #       mph on the PGA Tour. Max height converted from yards (x3 ft).
 #       GW, SW and LW aren't in the table: they copy PW. Real wedges land steeper
 #       than 48 deg, so slopes are slightly overstated for them.
-# Left out: 3-wood and 3-hybrid. [SS] gives 215 and 197, which are probably
-# totals and would put them past the [TM] driver carry; add your own.
+# 3-wood and 3-hybrid: [SS] 215 and 197, used as carry like the irons. That
+# would put them past the [TM] driver carry (195), so the driver carry is set
+# to 220 instead (its [SS] 236 total less ~16 yd of roll) to keep the gapping
+# 220 / 215 / 197 / 186. The placeholder long game is a mix of sources: replace
+# it with a launch-monitor session (caddie UI: Bag & profile, or
+# `caddie player import`).
+#  [TA] 3-wood apex and landing angle: TrackMan tour-averages PDF (yards table),
+#       https://support.trackmangolf.com/hc/en-us/article_attachments/7349801987483
+#       3-wood max height 23 yd, land angle 39 deg; the table matches the LPGA
+#       driver figures but isn't labelled LPGA, so treat it as approximate.
+#       No hybrid height or landing angle was found: the hybrid copies the 4i.
 # Dispersion is left out too: no published per-club amateur source was found.
 
 name: me
@@ -45,7 +54,9 @@ carries_measured:
   temperature_c: 15
 
 clubs:
-  - {name: Driver, carry_yards: 195, total_yards: 236, apex_ft: 78, land_angle_deg: 36}  # carry [TM], total [SS], flight [LP]
+  - {name: Driver, carry_yards: 220, total_yards: 236, apex_ft: 78, land_angle_deg: 36}  # total [SS], carry set below it (see above; [TM] says 195), flight [LP]
+  - {name: 3w, carry_yards: 215, apex_ft: 69, land_angle_deg: 39}   # carry [SS], flight [TA]
+  - {name: 3h, carry_yards: 197, apex_ft: 75, land_angle_deg: 43}   # carry [SS], flight copied from 4i
   - {name: 4i, carry_yards: 186, apex_ft: 75, land_angle_deg: 43}   # carry [SS], flight [LP]
   - {name: 5i, carry_yards: 169, apex_ft: 75, land_angle_deg: 45}
   - {name: 6i, carry_yards: 162, apex_ft: 75, land_angle_deg: 46}

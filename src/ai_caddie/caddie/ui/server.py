@@ -227,6 +227,12 @@ def course_configs(data_dir: str | Path = "data") -> dict[str, dict[str, str]]:
     return out
 
 
+def _validation_text(err) -> str:
+    """A pydantic error as one readable line: "clubs.2.carry_yards: Input should be greater than 0"."""
+    return "; ".join(f"{'.'.join(str(x) for x in e['loc'])}: {e['msg']}" if e["loc"] else e["msg"]
+                     for e in err.errors())
+
+
 class App:
     def __init__(self, ctx: CaddieContext, chat, config_path: str | None = None, loader=None,
                  competition: bool = False, rules=None) -> None:
@@ -238,6 +244,10 @@ class App:
         self.edit_lock = threading.Lock()
         self.contexts: dict[str, CaddieContext] = {config_path: ctx} if config_path else {}
         self._loader = loader
+        self.last_import = None  # the CSV import being previewed in the profile dialog
+        from ..shots import ShotLog
+
+        self.shotlog = ShotLog()  # data/shots/: the golfer's logged rounds
         self.competition = False
         self.set_modes(competition=competition)
         if self.pipeline is not None:
@@ -308,7 +318,219 @@ class App:
             self.geojson = course_geojson(self.ctx.course)
         return 200, {"ok": True}
 
+    # ---- the player profile (Bag & profile dialog) ----
+    def _player_path(self, config_path: str | None = None) -> Path | None:
+        cfg_path = config_path or self.config_path
+        if not cfg_path:
+            return None
+        import yaml
+
+        p = (yaml.safe_load(Path(cfg_path).read_text()) or {}).get("player")
+        return Path(p) if p else None
+
+    def _profile_out(self, profile, notes: list[str] | None = None, **extra: Any) -> dict[str, Any]:
+        path = self._player_path()
+        return {"path": str(path) if path else None, "profile": profile.model_dump(mode="json"),
+                "warnings": profile.warnings(), "notes": notes or [], **extra}
+
+    def profile_get(self) -> tuple[int, Any]:
+        from ..player import PlayerProfile
+
+        path = self._player_path()
+        if path is None or not path.is_file():
+            return 404, {"error": "no player profile file in the caddie config (`player:`)"}
+        return 200, self._profile_out(PlayerProfile.from_yaml(path))
+
+    def profile_import(self, body: dict[str, Any]) -> tuple[int, Any]:
+        """Preview a launch-monitor CSV as profile clubs. Nothing is saved until profile_save."""
+        from pydantic import ValidationError
+
+        from ..player import CarryReference, PlayerProfile
+        from ..player.importer import SessionImportError, build_profile, import_text
+
+        if not (body.get("csv") or "").strip():
+            return 400, {"error": "choose a CSV file first"}
+        try:
+            measured = CarryReference(description=body.get("where") or None, elevation_m=body["elevation_m"],
+                                      temperature_c=body["temp_c"])
+        except (KeyError, TypeError, ValidationError):
+            return 400, {"error": "give the elevation (m) and temperature (°C) the shots were hit in, "
+                                  "or what the simulator is set to"}
+        try:
+            s = import_text(body["csv"], body.get("filename") or "upload.csv",
+                            distance_units=body.get("distance_units") or None,
+                            height_units=body.get("height_units") or None,
+                            left_positive=bool(body.get("left_positive")))
+        except SessionImportError as e:
+            return 400, {"error": str(e)}
+        base = None
+        if body.get("merge", True):
+            try:  # merge into what's in the dialog (may have unsaved edits), else the saved file
+                base = PlayerProfile.model_validate(body["base"]) if body.get("base") else None
+            except ValidationError as e:
+                return 400, {"error": _validation_text(e)}
+            if base is None and (path := self._player_path()) and path.is_file():
+                base = PlayerProfile.from_yaml(path)
+        profile, notes = build_profile(s, measured, base=base)
+        self.last_import = s
+        imported = {c.name: {"shots": c.shots, "dropped": c.dropped} for c in s.clubs}
+        return 200, self._profile_out(profile, s.notes + notes, imported=imported, source=s.source,
+                                      units=s.units, columns=s.columns)
+
+    def profile_save(self, body: dict[str, Any]) -> tuple[int, Any]:
+        """Validate and write the profile, then use it right away on every loaded course."""
+        from pydantic import ValidationError
+
+        from ..player import PlayerProfile
+        from ..player.importer import profile_yaml
+
+        path = self._player_path()
+        if path is None:
+            return 400, {"error": "no player profile file in the caddie config (`player:`)"}
+        try:
+            profile = PlayerProfile.model_validate(body.get("profile") or {})
+        except ValidationError as e:
+            return 400, {"error": _validation_text(e)}
+        session = self.last_import if body.get("from_import") else None
+        import yaml
+
+        with self.edit_lock:
+            if path.is_file():
+                shutil.copyfile(path, path.with_name(path.name + ".bak"))
+            path.write_text(profile_yaml(profile, session))
+            self.last_import = None
+            contexts = dict(self.contexts) or ({self.config_path or "": self.ctx})
+            for cfg_path, ctx in contexts.items():
+                if cfg_path and self._player_path(cfg_path) != path:
+                    continue
+                tee = (yaml.safe_load(Path(cfg_path).read_text()) or {}).get("tee_set") if cfg_path else None
+                ctx.player = profile.model_copy(update={"tee_set": str(tee).lower()}) if tee else profile
+        return 200, self._profile_out(profile, tee_set=self.ctx.player.tee_set, player=self.ctx.player.name)
+
+    # ---- shot tracking (live, on the phone) and learning the bag from it ----
+    def _round_out(self, r, **extra: Any) -> dict[str, Any]:
+        from ..shots import round_summary
+
+        return {"round": round_summary(r) if r else None, "clubs": [c.name for c in self.ctx.player.clubs], **extra}
+
+    def round_action(self, body: dict[str, Any]) -> tuple[int, Any]:
+        with self.edit_lock:
+            r = self.shotlog.current()
+            if body.get("action") == "start":
+                r = self.shotlog.start(self.ctx.player.name, self.ctx.course.name, self.config_path)
+            elif body.get("action") == "end":
+                if r is None:
+                    return 409, {"error": "no round in progress"}
+                self.shotlog.end(r)
+                r = None
+            else:
+                return 400, {"error": "action must be start or end"}
+        return 200, self._round_out(r)
+
+    def shot_action(self, kind: str, body: dict[str, Any]) -> tuple[int, Any]:
+        from ..shots import close_shot, finish, hit
+
+        def ll(prefix: str = "") -> tuple[float, float] | None:
+            lat, lon = body.get(prefix + "lat"), body.get(prefix + "lon")
+            return (float(lat), float(lon)) if lat is not None and lon is not None else None
+
+        with self.edit_lock:
+            r = self.shotlog.current()
+            if r is None:
+                return 409, {"error": "start a round first"}
+            closed = r.open_shot
+            try:
+                if kind == "hit":
+                    shot = hit(self.ctx, r, str(body["hole"]), str(body["club"]), ll(), body.get("accuracy_m"),
+                               lie=body.get("lie") or None, aim=ll("aim_"),
+                               followed_aim=bool(body.get("followed_aim", True)))
+                elif kind == "finish":
+                    shot = finish(self.ctx, r, body.get("how", "on_green"), ll(), body.get("accuracy_m"))
+                    closed = shot
+                elif kind == "update":
+                    shot = next((x for x in r.shots if x.id == body.get("id")), None)
+                    if shot is None:
+                        return 404, {"error": "no such shot"}
+                    for f in ("excluded", "followed_aim"):
+                        if f in body:
+                            setattr(shot, f, bool(body[f]))
+                    if body.get("club"):
+                        shot.club = self.ctx.player.club(body["club"]).name
+                    if body.get("lie"):
+                        shot.lie = body["lie"]
+                    if shot.end is not None and ("club" in body or "followed_aim" in body):
+                        close_shot(self.ctx, shot, shot.end, shot.end_how, shot.end_accuracy_m)  # re-measure
+                    closed = None
+                elif kind == "undo":
+                    if not r.shots:
+                        return 409, {"error": "nothing to undo"}
+                    reopen = ("end", "end_accuracy_m", "end_how", "actual_yards", "standard_yards",
+                              "side_yards", "long_yards")
+                    last = r.shots[-1]
+                    if last.end_how in ("on_green", "holed"):  # undo the finish: the ball is back in the air
+                        shot = last
+                        for f in reopen:
+                            setattr(shot, f, None)
+                    else:  # undo the hit; the shot before it is back in the air
+                        shot = r.shots.pop()
+                        prev = r.shots[-1] if r.shots else None
+                        if prev is not None and prev.end_how == "next_shot" and prev.end == shot.start:
+                            for f in reopen:
+                                setattr(prev, f, None)
+                    closed = None
+                else:
+                    return 404, {"error": "unknown shot action"}
+            except (LookupError, ValueError) as e:
+                return 400, {"error": str(e).strip("'\"")}
+            self.shotlog.save(r)
+        measured = closed.model_dump() if closed is not None and closed.end_how not in (None, "unknown") else None
+        return 200, self._round_out(r, shot=shot.model_dump(), measured=measured)
+
+    def profile_learn(self, body: dict[str, Any]) -> tuple[int, Any]:
+        """Preview the profile with the logged shots blended in. Nothing is saved until profile_save."""
+        from pydantic import ValidationError
+
+        from ..player import PlayerProfile
+        from ..shots import learn
+
+        try:
+            base = PlayerProfile.model_validate(body["base"]) if body.get("base") else None
+        except ValidationError as e:
+            return 400, {"error": _validation_text(e)}
+        if base is None:
+            path = self._player_path()
+            base = PlayerProfile.from_yaml(path) if path and path.is_file() else self.ctx.player
+        rounds = [r for r in self.shotlog.rounds() if r.player == base.name] or self.shotlog.rounds()
+        if not any(r.shots for r in rounds):
+            return 400, {"error": "no shots logged yet: track a round first (Shot panel, Track this round)"}
+        profile, per_club, notes = learn(base, rounds)
+        if not per_club:
+            return 400, {"error": "none of the logged shots can be used yet. " + " ".join(notes)}
+        imported = {c.club: {"shots": c.shots, "dropped": c.dropped} for c in per_club}
+        changes = [f"{c.club}: {c.shots} shot{'s' if c.shots != 1 else ''}, {c.standard_yards:g} yd in standard air → "
+                   f"{'+' if c.change_yards >= 0 else ''}{c.change_yards:g} yd"
+                   + (f", side ±{c.side_sd_yards:g}" if c.side_sd_yards is not None else "")
+                   + (f", average miss {c.side_bias_yards:+g}" if c.side_bias_yards is not None else "")
+                   for c in per_club]
+        return 200, self._profile_out(profile, changes + notes, imported=imported,
+                                      source=f"{len(rounds)} logged round{'s' if len(rounds) != 1 else ''}",
+                                      units={"distances": "standard air (plays-like)"})
+
     def handle(self, method: str, path: str, body: dict[str, Any]) -> tuple[int, Any]:
+        if method == "GET" and path == "/api/round":
+            return 200, self._round_out(self.shotlog.current())
+        if method == "POST" and path == "/api/round":
+            return self.round_action(body)
+        if method == "POST" and path.startswith("/api/shots/"):
+            return self.shot_action(path.rsplit("/", 1)[1], body)
+        if method == "POST" and path == "/api/profile/learn":
+            return self.profile_learn(body)
+        if method == "GET" and path == "/api/profile":
+            return self.profile_get()
+        if method == "POST" and path == "/api/profile/import":
+            return self.profile_import(body)
+        if method == "POST" and path == "/api/profile":
+            return self.profile_save(body)
         if method == "GET" and path == "/api/course":
             c = self.ctx.course
             return 200, {"geojson": self.geojson, "name": c.name, "player": self.ctx.player.name,
