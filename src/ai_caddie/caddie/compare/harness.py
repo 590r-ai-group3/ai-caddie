@@ -2,8 +2,8 @@
 
 Designs ("approaches"):
     single      one agent with all five tools and the whole conversation (agent/loop.py)
-    pipeline-2  intake agent -> code -> advisor agent
-    pipeline-3  intake agent -> code -> strategist agent -> writer agent
+    pipeline-2  intake agent -> code -> advisor agent (after a consult step: it may call try_club / safer_target)
+    pipeline-3  intake agent -> code -> strategist agent (same consult step first) -> writer agent
 
 What's scored, per turn:
     position   the tools were run for the right hole and ball position
@@ -102,6 +102,7 @@ def run_turn(caddie: Any, text: str) -> Turn:
                 {"query": r.query.model_dump() if r.query else None,
                  "decision": r.decision.model_dump() if r.decision else None,
                  "ungrounded_first_try": r.ungrounded_first_try, "fallback_used": r.fallback_used,
+                 "consult_calls": [c for s in r.stages if s.name == "consult" for c in s.detail.get("calls", [])],
                  "stages": [(s.name, round(s.seconds, 2), s.input_tokens, s.output_tokens) for s in r.stages]})
 
 
@@ -257,6 +258,8 @@ def summarize(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "output_tokens_per_turn": statistics.mean(r["output_tokens"] for r in rs),
             "pipeline_rewrites": sum(1 for r in rs if r["extra"].get("ungrounded_first_try")),
             "pipeline_fallbacks": sum(1 for r in rs if r["extra"].get("fallback_used")),
+            "consult_turns": sum(1 for r in rs if r["extra"].get("consult_calls")),
+            "consult_calls": sum(len(r["extra"].get("consult_calls") or []) for r in rs),
         })
         out.append(row)
     return out
@@ -289,6 +292,8 @@ def report_markdown(meta: dict[str, Any], summary: list[dict[str, Any]], rows: l
         "| Output tokens per turn | " + " | ".join(f"{s['output_tokens_per_turn']:,.0f}" for s in summary) + " |",
         "| Grounding rewrites / code fallbacks | " + " | ".join(
             f"{s['pipeline_rewrites']} / {s['pipeline_fallbacks']}" for s in summary) + " |",
+        "| Consult tool calls (turns using them) | " + " | ".join(
+            f"{s.get('consult_calls', 0)} ({s.get('consult_turns', 0)})" for s in summary) + " |",
         "", "## Replies", ""]
     for r in rows:
         sc = r["score"]
@@ -299,6 +304,8 @@ def report_markdown(meta: dict[str, Any], summary: list[dict[str, Any]], rows: l
             marks.append(f"code's club {sc['reference_club']}, said {sc['clubs_named'][:1] or 'none'}")
         if sc["ungrounded"]:
             marks.append(f"ungrounded {sc['ungrounded']}")
+        if r["extra"].get("consult_calls"):
+            marks.append("consulted " + ", ".join(r["extra"]["consult_calls"]))
         if r["error"]:
             marks.append(f"error: {r['error']}")
         lines.append(f"**{r['scenario']}#{r['turn']} · {r['approach']}** ({r['seconds']:.0f}s; {'; '.join(marks)})  ")

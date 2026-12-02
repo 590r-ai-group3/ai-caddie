@@ -254,6 +254,7 @@ class ClaudeCodeModel:
     model: str | None = None
     effort: str | None = None
     timeout_s: float = 300.0
+    supports_tools = False  # no tool loops (see above); callers that need tools check this
 
     @property
     def name(self) -> str:

@@ -43,7 +43,10 @@ class Scripted:
     def chat(self, system, messages, tools=None, schema=None):
         stage = self._stage(system, tools)
         self.seen.append((stage, system, messages, schema))
-        r = self.replies[stage].pop(0)
+        if stage == "agent" and not self.replies.get("agent") and "try_club" in system:
+            r = "ready"  # the pipeline's consult step, unscripted: no tool calls
+        else:
+            r = self.replies[stage].pop(0)
         if isinstance(r, ChatResult):
             return r
         text = json.dumps(r) if isinstance(r, dict) else r
@@ -122,7 +125,7 @@ def test_pipeline_three_agents(ctx):
     assert [t for t, *_ in r.tool_outputs] == ["shot", "aim"]
     assert r.decision.club == "7i"  # corrected to the bag's name
     assert "Hole 1, par 4. Ball: 151 yd to the pin, 10 yd left" in r.facts and "Best target" in r.facts
-    assert [s.name for s in r.stages] == ["intake", "resolve", "tools", "fact sheet", "strategist", "writer"]
+    assert [s.name for s in r.stages] == ["intake", "resolve", "tools", "fact sheet", "consult", "strategist", "writer"]
     stages = {s: (sys, msgs, schema) for s, sys, msgs, schema in m.seen}
     assert "fill in a form" in stages["intake"][0] and "- yards_delta" in stages["intake"][0]  # fields in the prompt
     assert stages["intake"][1] == [{"role": "user", "content": "150 out on 1, 10 left"}]
@@ -359,7 +362,7 @@ def test_plan_waits_for_approval_then_writes(ctx):
     r = p.ask("150 out on 1")
     assert r.awaiting_approval and p.pending is not None
     assert r.text.startswith("Plan: **7i**, centre of the green (attack).") and "Avoid: bunker right." in r.text
-    assert [s for s, *_ in m.seen] == ["intake", "strategist"]  # the writer hasn't run
+    assert [s for s, *_ in m.seen] == ["intake", "agent", "strategist"]  # consult, decide; the writer hasn't run
     r = p.ask("yes (I'm on hole 1.)")  # a typed answer, with the hint the UI appends
     assert not r.awaiting_approval and p.pending is None and r.card["summary"] == "7-iron, centre of the green."
     assert [s.name for s in r.stages][-2:] == ["approval", "writer"] and r.stages[-2].kind == "human"
@@ -536,3 +539,96 @@ def test_asked_club_the_lie_rules_out(ctx):
     assert "Asked about the Driver: it won't get the ball out from here." in r.facts
     assert all(a.get("club") is None for t, a, *_ in r.tool_outputs if t == "shot")
     assert r.decision.club == "7i"
+
+
+# ---- the consult step: the deciding agent may call try_club / safer_target -------------
+
+def tool_use(*calls):
+    """A consult reply that calls tools: (name, args) pairs."""
+    tc = [ToolCall(f"t{i}", name, args) for i, (name, args) in enumerate(calls)]
+    return ChatResult("", tc, {"role": "assistant", "content": "", "tool_calls": [c.name for c in tc]}, 400, 20, 0.01,
+                      "tool_use")
+
+
+DRIVE = {"club": "Driver", "target": "down the hole line", "play": "attack", "reasons": [], "risk": "water"}
+
+
+def test_consult_checks_a_club_and_a_safer_target_then_decides(ctx):
+    m = Scripted(intake=[q(hole="1", position="tee", intent="tee_plan")],
+                 agent=[tool_use(("try_club", {"club": "pitching wedge"}), ("safer_target", {})), "ready"],
+                 strategist=[{**DRIVE, "club": "7i", "play": "safe", "target": "the fairway"}],
+                 writer=[notes("7-iron to the fairway.")])
+    p = CaddiePipeline(ctx, m, split=True)
+    r = p.ask("how do I play 1?")
+    assert r.error is None and r.decision.club == "7i"
+    assert ("\nChecked before deciding:\nWith the PW: PW (carry 115), the pin is out of reach in one shot.\n"
+            "Safer target: about 150 yd, straight down the hole line with the 7i.") in r.facts
+    assert "Safer target: about 150 yd, straight down the hole line with the 7i." in r.facts
+    # the tools ran at the resolved spot (the tee): the agent picks the club, never the position
+    assert [(n, a.get("club"), a.get("miss_weight")) for n, a, *_ in r.tool_outputs][2:] == \
+        [("shot", "PW", None), ("aim", None, 3.0)]
+    assert all(a["yards_out"] is None and a["hole"] == "1" for _, a, *_ in r.tool_outputs[2:])
+    consult = [x for x in m.seen if x[0] == "agent"]
+    assert len(consult) == 2 and "try_club" in consult[0][1] and "Best target" in consult[0][1]
+    assert [x["content"].split(":")[0] for x in consult[1][2] if x["role"] == "tool"] == ["With the PW", "Safer target"]
+    assert "Checked before deciding" in next(x[1] for x in m.seen if x[0] == "strategist")
+    assert "Checked before deciding" in next(x[1] for x in m.seen if x[0] == "writer")
+    names = [s.name for s in r.stages]
+    assert names == ["intake", "resolve", "tools", "fact sheet", "consult", "consult: try_club",
+                     "consult: safer_target", "consult", "strategist", "writer"]
+    assert r.stages[4].detail["calls"] == ['try_club({"club": "pitching wedge"})', "safer_target({})"]
+
+
+def test_consult_without_a_tool_call_leaves_the_facts_alone(ctx):
+    m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150)], agent=["ready"],
+                 advisor=[advice("7-iron, centre of the green.")])
+    p = CaddiePipeline(ctx, m, split=False)
+    r = p.ask("150 out on 1")
+    assert r.error is None and "Checked before deciding" not in r.facts
+    assert [s for s, *_ in m.seen] == ["intake", "agent", "advisor"]
+    assert "Decide the shot and fill in" in m.seen[1][1]  # the merged design consults the advisor
+
+
+def test_consult_bad_club_and_model_failure(ctx):
+    from ai_caddie.caddie.llm import ClaudeCodeModel, LLMError
+
+    m = Scripted(intake=[q(hole="1", position="yards_out", yards_out=150)],
+                 agent=[tool_use(("try_club", {"club": "3 wood"})), "ready"], strategist=[PLAN],
+                 writer=[notes("7-iron.")])
+    r = CaddiePipeline(ctx, m).ask("150 out on 1")
+    assert r.error is None and "Checked before deciding" not in r.facts
+    tool_msg = next(x for x in m.seen[2][2] if x["role"] == "tool")
+    assert tool_msg["content"].startswith("No 3 wood in the bag. Clubs: Driver, 7i, PW.")
+
+    class Down(Scripted):
+        def chat(self, system, messages, tools=None, schema=None):
+            if tools:
+                raise LLMError("model does not support tools")
+            return super().chat(system, messages, tools, schema)
+
+    m = Down(intake=[q(hole="1", position="yards_out", yards_out=150)], strategist=[PLAN], writer=[notes("7-iron.")])
+    r = CaddiePipeline(ctx, m).ask("150 out on 1")
+    assert r.error is None and r.card["club"] == "7i"
+    assert next(s for s in r.stages if s.name == "consult").detail["error"] == "model does not support tools"
+
+    class NoTools(Scripted):  # like claude-code: the consult is skipped, the pipeline goes on
+        supports_tools = False
+
+    m = NoTools(intake=[q(hole="1", position="yards_out", yards_out=150)], strategist=[PLAN], writer=[notes("7-iron.")])
+    r = CaddiePipeline(ctx, m).ask("150 out on 1")
+    assert r.error is None and [s for s, *_ in m.seen] == ["intake", "strategist", "writer"]
+    consult = next(s for s in r.stages if s.name == "consult")
+    assert consult.kind == "code" and "can't call tools" in consult.detail["skipped"]
+    assert not ClaudeCodeModel().supports_tools
+
+
+def test_consult_safer_target_stays_out_of_a_later_safer_search(ctx):
+    """A safer target found in the consult is in the plan's facts, but the golfer's own "safer" starts again
+    from the best target, so the sheet never shows two safer targets."""
+    m = Scripted(intake=[q(hole="1", position="tee", intent="tee_plan")],
+                 agent=[tool_use(("safer_target", {})), "ready"], strategist=[DRIVE, DRIVE])
+    p = CaddiePipeline(ctx, m, approve_plan=True)
+    r = p.ask("how do I play 1?")
+    assert "Safer target" in r.facts and "Safer target" not in p.pending.base_facts
+    r = p.resume("safer")
+    assert r.facts.count("Safer target:") == 1 and r.decision.club == "7i"
