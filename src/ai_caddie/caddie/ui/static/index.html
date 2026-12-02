@@ -212,6 +212,61 @@ textarea { flex: 1; resize: none; height: 40px; border: 1px solid var(--line); b
   .leaflet-control-zoom { display: none; }  /* pinch to zoom */
   .leaflet-bottom { bottom: 14px; }  /* above the sheet's rounded top edge */
 }
+/* ---- Bag & profile dialog ---- */
+#profile { width: min(940px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 0; border: 1px solid var(--line);
+  border-radius: 14px; background: var(--panel); color: var(--ink); box-shadow: 0 16px 48px rgba(0,0,0,.3); }
+#profile[open] { display: flex; flex-direction: column; }
+#profile::backdrop { background: rgba(0,0,0,.45); }
+#profile .phead { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px 10px; margin: 0;
+  border-bottom: 1px solid var(--line); }
+#profile .phead h2 { margin: 0; font-size: 17px; font-weight: 650; }
+#profile .phead .sub { color: var(--muted); font-size: 12px; }
+#profile .x { border: 0; background: none; color: var(--muted); font-size: 18px; cursor: pointer; padding: 4px 8px; border-radius: 6px; }
+#profile .x:hover { background: var(--chip); }
+#pbody { overflow-y: auto; padding: 4px 18px 16px; min-height: 0; }
+#profile .pfoot { display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-top: 1px solid var(--line); }
+#profile .pfoot .status { margin-right: auto; font-size: 12.5px; color: var(--muted); }
+#profile .pfoot .status.err { color: var(--bad); }
+#profile .pfoot .btn { padding: 7px 14px; font-size: 13.5px; border-radius: 8px; }
+#profile h3 { font-size: 13px; font-weight: 650; margin: 18px 0 8px; }
+#profile h3 small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+.pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px 12px; }
+.pgrid label, .popts label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+#profile input[type=text], #profile input[type=number], #profile select { font: inherit; font-size: 13.5px; color: var(--ink);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; min-width: 0; width: 100%; }
+#profile input:focus-visible, #profile select:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+#profile input[type=number] { font-variant-numeric: tabular-nums; }
+.pimport { background: var(--chip); border-radius: 10px; padding: 12px 14px; margin-top: 14px; }
+.pimport h3 { margin-top: 0 !important; }
+.pimport .row2 { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 10px; font-size: 12.5px; }
+.pimport .row2 label { display: inline-flex; gap: 6px; align-items: center; color: var(--ink); }
+.pimport input[type=file] { font: inherit; font-size: 12.5px; max-width: 100%; }
+.pimport details { font-size: 12.5px; }
+.pimport details summary { cursor: pointer; color: var(--muted); }
+.popts { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 8px; align-items: end; }
+.popts label { width: 130px; }
+.popts label.chk { width: auto; display: inline-flex; flex-direction: row; align-items: center; gap: 6px; color: var(--ink); }
+.pnote { font-size: 12.5px; color: var(--muted); margin: 6px 0 0; }
+.pbanner { margin-top: 12px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--accent); font-size: 13px; }
+.pbanner ul, .pwarn ul { margin: 4px 0 0; padding-left: 18px; }
+.pwarn { margin-top: 12px; font-size: 12.5px; color: var(--warn); }
+.ptable-wrap { overflow-x: auto; margin: 0 -4px; }
+table.clubs { border-collapse: collapse; width: 100%; min-width: 780px; font-size: 13px; }
+table.clubs th { text-align: left; font-size: 11px; font-weight: 600; color: var(--muted); padding: 4px; white-space: nowrap; }
+table.clubs th abbr { text-decoration: none; cursor: help; }
+table.clubs td { padding: 2px 4px; border-top: 1px solid var(--line); }
+table.clubs td:first-child input { font-weight: 600; }
+table.clubs input { padding: 4px 6px !important; }
+table.clubs td.n { width: 76px; }
+table.clubs td.shots { font-size: 11.5px; color: var(--accent); white-space: nowrap; }
+table.clubs tr.new td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+table.clubs .del { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; padding: 2px 6px; border-radius: 6px; }
+table.clubs .del:hover { color: var(--bad); background: var(--chip); }
+@media (max-width: 760px) {
+  #profile { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; border: 0; }
+  #profile .phead { padding-top: max(14px, env(safe-area-inset-top)); }
+  #profile .pfoot { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+}
 </style>
 </head>
 <body>
@@ -250,6 +305,13 @@ textarea { flex: 1; resize: none; height: 40px; border: 1px solid var(--line); b
     </section>
   </aside>
 </main>
+<dialog id="profile" aria-labelledby="ptitle">
+  <form method="dialog" class="phead"><div><h2 id="ptitle">Bag &amp; profile</h2><div class="sub" id="ppath"></div></div>
+    <button class="x" value="close" aria-label="Close">✕</button></form>
+  <div id="pbody"></div>
+  <div class="pfoot"><span class="status" id="pstatus"></span><button class="btn" id="pcancel" type="button">Cancel</button>
+    <button class="btn primary" id="psave" type="button">Save profile</button></div>
+</dialog>
 <script>
 const $ = (s) => document.querySelector(s);
 const narrow = matchMedia("(max-width: 760px)");  // phone layout: bottom sheet with tabs
@@ -881,6 +943,189 @@ function addMsg(who, html, log = $("#log")) {
 }
 
 // ---- Rules official: the Rules of Golf assistant, told the hole and the lie from the map ----
+// ---- Bag & profile: edit the player's clubs, or import them from a launch-monitor / simulator CSV ----
+function setSubtitle(player, tee) {
+  $("#subtitle").innerHTML = `${esc(player)} · ${esc(tee || "default")} tees · <button type="button" class="linkbtn" id="profilebtn">Bag &amp; profile</button>`;
+  $("#profilebtn").onclick = openProfile;
+}
+
+const CLUB_COLS = [  // [field, header, title, step]
+  ["carry_yards", "Carry", "Typical (median) carry, yards", "1"],
+  ["total_yards", "Total", "Carry + roll, yards", "1"],
+  ["apex_ft", "Apex ft", "Peak height, feet: used for wind", "1"],
+  ["land_angle_deg", "Land °", "Descent angle: used for up/downhill", "0.1"],
+  ["launch_deg", "Launch °", "Launch angle for the ball-flight model", "0.1"],
+  ["spin_rpm", "Spin", "Spin rate, rpm, for the ball-flight model", "10"],
+  ["carry_sd_yards", "Long/short ±", "Carry spread: 1 standard deviation, yards (about 2 in 3 shots within it)", "0.1"],
+  ["side_sd_yards", "Left/right ±", "Side spread: 1 standard deviation, yards", "0.1"],
+  ["side_bias_yards", "Avg miss", "Average side miss, yards: + right, − left", "0.1"],
+];
+const prof = { data: null, imported: null, fromImport: false, dirty: false, csv: null, filename: null };
+
+async function openProfile() {
+  const dlg = $("#profile");
+  $("#pbody").innerHTML = `<p class="muted"><span class="spin"></span> Loading profile…</p>`;
+  setPStatus("");
+  dlg.showModal();
+  try {
+    const r = await api("/api/profile");
+    Object.assign(prof, { data: r.profile, imported: null, fromImport: false, dirty: false, csv: null, filename: null });
+    $("#ppath").textContent = r.path || "";
+    renderProfile(r);
+  } catch (e) { $("#pbody").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+function setPStatus(text, err = false) { const s = $("#pstatus"); s.textContent = text; s.classList.toggle("err", err); }
+const numVal = (v) => (v === "" || v == null ? "" : String(v));
+const fld = (label, id, value, type = "text", extra = "") =>
+  `<label>${label}<input type="${type}" id="${id}" value="${esc(numVal(value))}" ${extra}></label>`;
+
+function renderProfile(r) {
+  const p = prof.data, m = p.carries_measured || {};
+  const imp = prof.imported;
+  const lastImport = prof.importForm || {};
+  const banner = imp ? `<div class="pbanner"><b>Preview:</b> ${Object.keys(imp).length} club${Object.keys(imp).length === 1 ? "" : "s"} from ${esc(r.source)}
+      (highlighted). Nothing is saved until you press <b>Save profile</b>.
+      <div class="pnote">Read as: ${Object.entries(r.units || {}).map(([k, v]) => `${esc(k)} ${esc(v)}`).join(" · ")}</div>
+      ${r.notes?.length ? `<ul>${r.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}</div>` : "";
+  const rows = p.clubs.map((c, i) => clubRow(c, i, imp && imp[c.name])).join("");
+  $("#pbody").innerHTML = `
+    <div class="pimport">
+      <h3>Import a session <small>CSV from TrackMan, Garmin R10, Rapsodo or a simulator</small></h3>
+      <div class="pgrid">
+        <label>Session file<input type="file" id="pfile" accept=".csv,text/csv,text/plain"></label>
+        ${fld("Elevation there (m)", "pi-elev", lastImport.elevation_m, "number", 'step="1" placeholder="e.g. 1500"')}
+        ${fld("Temperature (°C)", "pi-temp", lastImport.temp_c, "number", 'step="1" placeholder="e.g. 20"')}
+        ${fld("Where (optional)", "pi-where", lastImport.where, "text", 'placeholder="R10, Cedar Hills range"')}
+      </div>
+      <p class="pnote">Simulator or TrackMan "normalized" numbers: enter what it's set to (sea level is 0 m), not the room.</p>
+      <div class="row2">
+        <label><input type="checkbox" id="pi-merge" ${lastImport.merge === false ? "" : "checked"}> Keep clubs that aren't in the file</label>
+        <details><summary>Numbers look wrong?</summary><div class="popts">
+          <label>Distances<select id="pi-dist"><option value="">From the file</option><option value="yd">Yards</option><option value="m">Meters</option></select></label>
+          <label>Apex height<select id="pi-height"><option value="">From the file</option><option value="ft">Feet</option><option value="yd">Yards</option><option value="m">Meters</option></select></label>
+          <label class="chk"><input type="checkbox" id="pi-left"> Side numbers: + means left</label>
+        </div></details>
+        <button class="btn" type="button" id="pi-go">Preview import</button>
+      </div>
+      ${banner}
+    </div>
+
+    <h3>Player</h3>
+    <div class="pgrid">
+      ${fld("Name", "p-name", p.name)}
+      ${fld("Tee set", "p-tee", p.tee_set, "text", 'placeholder="white"')}
+      ${fld("Home course", "p-home", p.home_course)}
+    </div>
+
+    <h3>Where these numbers were measured <small>so plays-like distances don't count altitude twice</small></h3>
+    <div class="pgrid">
+      ${fld("Elevation (m)", "m-elev", m.elevation_m, "number", 'step="1"')}
+      ${fld("Temperature (°C)", "m-temp", m.temperature_c, "number", 'step="1"')}
+      ${fld("Humidity (%)", "m-hum", m.relative_humidity_pct, "number", 'step="1" min="0" max="100"')}
+      ${fld("Description", "m-desc", m.description)}
+    </div>
+
+    <h3>Clubs <small>typical shots, not your best · hover a heading for what it means</small></h3>
+    <div class="ptable-wrap"><table class="clubs">
+      <thead><tr><th>Club</th>${CLUB_COLS.map(([, h, t]) => `<th><abbr title="${esc(t)}">${h}</abbr></th>`).join("")}<th></th><th></th></tr></thead>
+      <tbody id="pclubs">${rows}</tbody></table></div>
+    <div class="actions" style="margin-top:8px"><button class="btn" type="button" id="paddclub">+ Add club</button></div>
+    ${r.warnings?.length ? `<div class="pwarn"><b>Missing:</b><ul>${r.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>` : ""}`;
+
+  if (lastImport.distance_units) $("#pi-dist").value = lastImport.distance_units;
+  if (lastImport.height_units) $("#pi-height").value = lastImport.height_units;
+  if (lastImport.left_positive) $("#pi-left").checked = true;
+  $("#pfile").onchange = async (e) => {
+    const f = e.target.files[0];
+    prof.csv = f ? await f.text() : null; prof.filename = f ? f.name : null;
+  };
+  $("#pi-go").onclick = previewImport;
+  $("#paddclub").onclick = () => {
+    prof.data = collectProfile(); prof.data.clubs.push({ name: "", carry_yards: null, side_bias_yards: 0 });
+    prof.dirty = true; renderProfile({ ...r, warnings: [] });
+    const inputs = $("#pclubs").querySelectorAll("tr:last-child input"); inputs[0]?.focus();
+  };
+  $("#pclubs").onclick = (e) => {
+    const b = e.target.closest(".del"); if (!b) return;
+    prof.data = collectProfile(); prof.data.clubs.splice(Number(b.dataset.i), 1);
+    prof.dirty = true; renderProfile({ ...r, warnings: [] });
+  };
+  $("#pbody").oninput = (e) => { if (!e.target.closest(".pimport")) { prof.dirty = true; setPStatus("Unsaved changes"); } };
+}
+
+function clubRow(c, i, shots) {
+  const cell = ([k, , , step]) => `<td class="n"><input type="number" step="${step}" data-k="${k}" value="${esc(numVal(c[k] === 0 && k !== "side_bias_yards" ? "" : c[k]))}"></td>`;
+  return `<tr data-i="${i}" class="${shots ? "new" : ""}"><td><input type="text" data-k="name" value="${esc(c.name)}" placeholder="7i" style="min-width:72px"></td>
+    ${CLUB_COLS.map(cell).join("")}
+    <td class="shots">${shots ? `${shots.shots} shots${shots.dropped ? ` (−${shots.dropped})` : ""}` : ""}</td>
+    <td><button class="del" type="button" data-i="${i}" title="Remove this club" aria-label="Remove ${esc(c.name || "club")}">✕</button></td></tr>`;
+}
+
+function collectProfile() {
+  const num = (id) => { const v = $(id).value.trim(); return v === "" ? null : Number(v); };
+  const txt = (id) => $(id).value.trim() || null;
+  const elev = num("#m-elev"), temp = num("#m-temp");
+  const clubs = [...$("#pclubs").querySelectorAll("tr")].map((tr) => {
+    const c = {};
+    tr.querySelectorAll("input").forEach((inp) => {
+      const k = inp.dataset.k, v = inp.value.trim();
+      c[k] = k === "name" ? v : v === "" ? null : Number(v);
+    });
+    if (c.side_bias_yards == null) c.side_bias_yards = 0;
+    return c;
+  });
+  return {
+    name: txt("#p-name") || "me", tee_set: txt("#p-tee"), home_course: txt("#p-home"),
+    carries_measured: elev == null && temp == null ? null
+      : { elevation_m: elev, temperature_c: temp, relative_humidity_pct: num("#m-hum") ?? 50, description: txt("#m-desc") },
+    clubs,
+  };
+}
+
+async function previewImport() {
+  if (!prof.csv) { setPStatus("Choose a CSV file first.", true); return; }
+  const num = (id) => { const v = $(id).value.trim(); return v === "" ? null : Number(v); };
+  const form = {
+    elevation_m: num("#pi-elev"), temp_c: num("#pi-temp"), where: $("#pi-where").value.trim(),
+    merge: $("#pi-merge").checked, distance_units: $("#pi-dist").value, height_units: $("#pi-height").value,
+    left_positive: $("#pi-left").checked,
+  };
+  if (form.elevation_m == null || form.temp_c == null) {
+    setPStatus("Enter the elevation and temperature the shots were hit in (or the simulator's setting).", true); return;
+  }
+  setPStatus("Reading the file…");
+  try {
+    const r = await api("/api/profile/import", { ...form, csv: prof.csv, filename: prof.filename, base: form.merge ? collectProfile() : null });
+    Object.assign(prof, { data: r.profile, imported: r.imported, fromImport: true, dirty: true, importForm: form });
+    renderProfile(r);
+    setPStatus("Preview ready: check it, then save.");
+  } catch (e) { setPStatus(e.message, true); }
+}
+
+async function saveProfile() {
+  setPStatus("Saving…");
+  try {
+    const r = await api("/api/profile", { profile: collectProfile(), from_import: prof.fromImport });
+    prof.dirty = false;
+    $("#profile").close();
+    setSubtitle(r.player, r.tee_set);
+    state.data.player = r.player; state.data.tee_set = r.tee_set;
+    if (state.hole) state.ball ? shot(state.ball) : loadOverview(state.hole);  // redo the numbers with the new bag
+    addMsg("caddie", md(`Saved your bag (${r.profile.clubs.length} clubs). Shot advice uses it from now on.`));
+  } catch (e) { setPStatus(e.message, true); }
+}
+
+function closeProfile(e) {
+  if (prof.dirty && !confirm("Close without saving your changes?")) { e?.preventDefault(); return false; }
+  prof.dirty = false; prof.importForm = null;
+  return true;
+}
+$("#psave").onclick = saveProfile;
+$("#pcancel").onclick = () => { if (closeProfile()) $("#profile").close(); };
+$("#profile").addEventListener("cancel", (e) => closeProfile(e));  // Esc
+$("#profile").querySelector(".phead").addEventListener("submit", (e) => { e.preventDefault(); if (closeProfile()) $("#profile").close(); });
+
 function setMode(mode) {
   state.mode = mode;
   $("#chat").dataset.mode = mode;
@@ -1062,7 +1307,7 @@ $("#newchat").onclick = async () => {
   const d = state.data;
   $("#title").textContent = d.name || "Course";
   setupCourseMenu(d);
-  $("#subtitle").textContent = `${d.player} · ${d.tee_set || "default"} tees`;
+  setSubtitle(d.player, d.tee_set);
   $("#chatname").textContent = d.chat ? d.chat : "chat off";
   showModes();
   const button = (label, title, onclick, ref) => {

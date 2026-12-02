@@ -227,6 +227,12 @@ def course_configs(data_dir: str | Path = "data") -> dict[str, dict[str, str]]:
     return out
 
 
+def _validation_text(err) -> str:
+    """A pydantic error as one readable line: "clubs.2.carry_yards: Input should be greater than 0"."""
+    return "; ".join(f"{'.'.join(str(x) for x in e['loc'])}: {e['msg']}" if e["loc"] else e["msg"]
+                     for e in err.errors())
+
+
 class App:
     def __init__(self, ctx: CaddieContext, chat, config_path: str | None = None, loader=None,
                  competition: bool = False, rules=None) -> None:
@@ -238,6 +244,7 @@ class App:
         self.edit_lock = threading.Lock()
         self.contexts: dict[str, CaddieContext] = {config_path: ctx} if config_path else {}
         self._loader = loader
+        self.last_import = None  # the CSV import being previewed in the profile dialog
         self.competition = False
         self.set_modes(competition=competition)
         if self.pipeline is not None:
@@ -308,7 +315,102 @@ class App:
             self.geojson = course_geojson(self.ctx.course)
         return 200, {"ok": True}
 
+    # ---- the player profile (Bag & profile dialog) ----
+    def _player_path(self, config_path: str | None = None) -> Path | None:
+        cfg_path = config_path or self.config_path
+        if not cfg_path:
+            return None
+        import yaml
+
+        p = (yaml.safe_load(Path(cfg_path).read_text()) or {}).get("player")
+        return Path(p) if p else None
+
+    def _profile_out(self, profile, notes: list[str] | None = None, **extra: Any) -> dict[str, Any]:
+        path = self._player_path()
+        return {"path": str(path) if path else None, "profile": profile.model_dump(mode="json"),
+                "warnings": profile.warnings(), "notes": notes or [], **extra}
+
+    def profile_get(self) -> tuple[int, Any]:
+        from ..player import PlayerProfile
+
+        path = self._player_path()
+        if path is None or not path.is_file():
+            return 404, {"error": "no player profile file in the caddie config (`player:`)"}
+        return 200, self._profile_out(PlayerProfile.from_yaml(path))
+
+    def profile_import(self, body: dict[str, Any]) -> tuple[int, Any]:
+        """Preview a launch-monitor CSV as profile clubs. Nothing is saved until profile_save."""
+        from pydantic import ValidationError
+
+        from ..player import CarryReference, PlayerProfile
+        from ..player.importer import SessionImportError, build_profile, import_text
+
+        if not (body.get("csv") or "").strip():
+            return 400, {"error": "choose a CSV file first"}
+        try:
+            measured = CarryReference(description=body.get("where") or None, elevation_m=body["elevation_m"],
+                                      temperature_c=body["temp_c"])
+        except (KeyError, TypeError, ValidationError):
+            return 400, {"error": "give the elevation (m) and temperature (°C) the shots were hit in, "
+                                  "or what the simulator is set to"}
+        try:
+            s = import_text(body["csv"], body.get("filename") or "upload.csv",
+                            distance_units=body.get("distance_units") or None,
+                            height_units=body.get("height_units") or None,
+                            left_positive=bool(body.get("left_positive")))
+        except SessionImportError as e:
+            return 400, {"error": str(e)}
+        base = None
+        if body.get("merge", True):
+            try:  # merge into what's in the dialog (may have unsaved edits), else the saved file
+                base = PlayerProfile.model_validate(body["base"]) if body.get("base") else None
+            except ValidationError as e:
+                return 400, {"error": _validation_text(e)}
+            if base is None and (path := self._player_path()) and path.is_file():
+                base = PlayerProfile.from_yaml(path)
+        profile, notes = build_profile(s, measured, base=base)
+        self.last_import = s
+        imported = {c.name: {"shots": c.shots, "dropped": c.dropped} for c in s.clubs}
+        return 200, self._profile_out(profile, s.notes + notes, imported=imported, source=s.source,
+                                      units=s.units, columns=s.columns)
+
+    def profile_save(self, body: dict[str, Any]) -> tuple[int, Any]:
+        """Validate and write the profile, then use it right away on every loaded course."""
+        from pydantic import ValidationError
+
+        from ..player import PlayerProfile
+        from ..player.importer import profile_yaml
+
+        path = self._player_path()
+        if path is None:
+            return 400, {"error": "no player profile file in the caddie config (`player:`)"}
+        try:
+            profile = PlayerProfile.model_validate(body.get("profile") or {})
+        except ValidationError as e:
+            return 400, {"error": _validation_text(e)}
+        session = self.last_import if body.get("from_import") else None
+        import yaml
+
+        with self.edit_lock:
+            if path.is_file():
+                shutil.copyfile(path, path.with_name(path.name + ".bak"))
+            path.write_text(profile_yaml(profile, session))
+            self.last_import = None
+            contexts = dict(self.contexts) or ({self.config_path or "": self.ctx})
+            for cfg_path, ctx in contexts.items():
+                if cfg_path and self._player_path(cfg_path) != path:
+                    continue
+                tee = (yaml.safe_load(Path(cfg_path).read_text()) or {}).get("tee_set") if cfg_path else None
+                ctx.player = profile.model_copy(update={"tee_set": str(tee).lower()}) if tee else profile
+        return 200, self._profile_out(profile, tee_set=self.ctx.player.tee_set, player=self.ctx.player.name)
+
     def handle(self, method: str, path: str, body: dict[str, Any]) -> tuple[int, Any]:
+        if method == "GET" and path == "/api/profile":
+            return self.profile_get()
+        if method == "POST" and path == "/api/profile/import":
+            return self.profile_import(body)
+        if method == "POST" and path == "/api/profile":
+            return self.profile_save(body)
         if method == "GET" and path == "/api/course":
             c = self.ctx.course
             return 200, {"geojson": self.geojson, "name": c.name, "player": self.ctx.player.name,

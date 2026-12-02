@@ -103,3 +103,39 @@ def test_phone_mode_needs_the_key(ctx):  # noqa: F811
         assert get("/api/course", "caddie_key=nope").status == 403
     finally:
         server.shutdown()
+
+
+def test_profile_view_import_preview_and_save(ctx, tmp_path, monkeypatch):  # noqa: F811
+    from ai_caddie.caddie.player import PlayerProfile
+
+    from .test_player_import import garmin_csv
+
+    (tmp_path / "data" / "players").mkdir(parents=True)
+    (tmp_path / "data" / "players" / "me.yaml").write_text(
+        "# hand-written\nname: me\ntee_set: white\nclubs:\n  - {name: 9i, carry_yards: 130}\n")
+    (tmp_path / "data" / "caddie.yaml").write_text("course: {name: 'Home GC, Utah'}\nplayer: data/players/me.yaml\n")
+    monkeypatch.chdir(tmp_path)
+    app = App(ctx, None, "data/caddie.yaml")
+
+    status, r = app.handle("GET", "/api/profile", {})
+    assert status == 200 and r["path"] == "data/players/me.yaml" and [c["name"] for c in r["profile"]["clubs"]] == ["9i"]
+
+    assert app.handle("POST", "/api/profile/import", {"csv": garmin_csv()})[0] == 400  # no elevation/temperature
+    status, r = app.handle("POST", "/api/profile/import", {"csv": garmin_csv(), "filename": "r10.csv",
+                                                             "elevation_m": 1500, "temp_c": 20, "merge": True})
+    assert status == 200 and r["imported"]["7i"] == {"shots": 9, "dropped": 1}
+    assert [c["name"] for c in r["profile"]["clubs"]] == ["Driver", "7i", "9i"]
+    assert "Home GC" not in (tmp_path / "data" / "players" / "me.yaml").read_text()
+
+    bad = {**r["profile"], "clubs": [{"name": "7i", "carry_yards": -5}]}
+    status, err = app.handle("POST", "/api/profile", {"profile": bad})
+    assert status == 400 and "clubs.0.carry_yards" in err["error"]
+
+    status, saved = app.handle("POST", "/api/profile", {"profile": r["profile"], "from_import": True})
+    assert status == 200 and saved["tee_set"] == "white"
+    on_disk = PlayerProfile.from_yaml(tmp_path / "data" / "players" / "me.yaml")
+    assert on_disk.club("7i").carry_yards == 150 and on_disk.carries_measured.elevation_m == 1500
+    assert "# 9 shots, 1 mishit dropped" in (tmp_path / "data" / "players" / "me.yaml").read_text()
+    assert (tmp_path / "data" / "players" / "me.yaml.bak").read_text().startswith("# hand-written")
+    assert app.ctx.player.club("Driver").carry_yards == 230  # the live caddie uses it straight away
+
