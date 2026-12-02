@@ -139,3 +139,34 @@ def test_profile_view_import_preview_and_save(ctx, tmp_path, monkeypatch):  # no
     assert (tmp_path / "data" / "players" / "me.yaml.bak").read_text().startswith("# hand-written")
     assert app.ctx.player.club("Driver").carry_yards == 230  # the live caddie uses it straight away
 
+
+def test_round_tracking_flow(ctx, tmp_path):  # noqa: F811
+    from ai_caddie.caddie.shots import ShotLog
+
+    from .test_shots import _along
+
+    app = App(ctx, None)
+    app.shotlog = ShotLog(tmp_path)
+    assert app.handle("GET", "/api/round", {})[1]["round"] is None
+    assert app.handle("POST", "/api/shots/hit", {"hole": "1", "club": "Driver"})[0] == 409  # no round yet
+    assert app.handle("POST", "/api/round", {"action": "start"})[0] == 200
+
+    lat, lon = ctx.course.projector.to_latlon(*_along(ctx, "1", 0.5).coords[0])
+    status, r = app.handle("POST", "/api/shots/hit", {"hole": "1", "club": "Driver"})
+    assert status == 200 and r["round"]["open_shot"] == r["shot"]["id"] and r["measured"] is None
+    status, r = app.handle("POST", "/api/shots/hit", {"hole": "1", "club": "7i", "lat": lat, "lon": lon,
+                                                       "accuracy_m": 5})
+    assert status == 200 and r["measured"]["club"] == "Driver" and r["measured"]["actual_yards"] > 150
+    assert app.handle("POST", "/api/shots/hit", {"hole": "1", "club": "9 wood"})[0] == 400
+
+    status, r = app.handle("POST", "/api/shots/finish", {"how": "holed"})
+    assert status == 200 and r["measured"]["club"] == "7i" and r["round"]["open_shot"] is None
+    status, r = app.handle("POST", "/api/shots/undo", {})  # undo the finish: 7i back in the air
+    assert r["round"]["open_shot"] == r["shot"]["id"] and len(r["round"]["shots"]) == 2
+    status, r = app.handle("POST", "/api/shots/undo", {})  # undo the 7i: the drive is back in the air
+    assert len(r["round"]["shots"]) == 1 and r["round"]["shots"][0]["end_how"] is None
+
+    drive = r["round"]["shots"][0]["id"]
+    assert app.handle("POST", "/api/shots/update", {"id": drive, "excluded": True})[1]["shot"]["excluded"]
+    assert app.handle("POST", "/api/profile/learn", {})[0] == 400  # nothing usable yet
+    assert app.handle("POST", "/api/round", {"action": "end"})[1]["round"] is None

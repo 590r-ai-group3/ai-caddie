@@ -48,6 +48,7 @@ uv run python -m ai_caddie.caddie.ui --phone          # also open it from a phon
 uv run python -m ai_caddie.caddie.agent.cli shot --hole 4 --yards-out 160 --offset -8   # one tool, JSON out
 uv run caddie player import session.csv --into data/players/me.yaml -o data/players/me.yaml --overwrite \
     --elevation-m 1500 --temp-c 20 --where "R10, Cedar Hills range"   # clubs from a launch-monitor/sim CSV
+# Shot tracking: in the UI, Shot panel > "Track this round"; then Bag & profile > "Learn from my rounds" (rounds in data/shots/)
 uv run caddie rules ingest --no-index                 # once: the Rules PDF -> data/processed/ (see Setup checklist)
 uv run pytest -q                                      # 170 tests
 ```

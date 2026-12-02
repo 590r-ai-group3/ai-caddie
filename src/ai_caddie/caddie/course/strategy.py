@@ -150,6 +150,11 @@ class _Ground:
         return out
 
 
+def ground_at(hole: Hole, point: Point) -> LandingKind:
+    """What the mapped ground is at one point of this hole (unmapped ground counts as rough)."""
+    return _Ground(hole).classify(np.array([point.x]), np.array([point.y]))[0]
+
+
 def _dispersion(club: Club, dist_yd: float, cfg: StrategyConfig) -> tuple[float, float, float, bool]:
     if club.side_sd_yards is not None and club.carry_sd_yards is not None:
         return club.side_sd_yards, club.carry_sd_yards, club.side_bias_yards, True

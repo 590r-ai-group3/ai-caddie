@@ -212,6 +212,22 @@ textarea { flex: 1; resize: none; height: 40px; border: 1px solid var(--line); b
   .leaflet-control-zoom { display: none; }  /* pinch to zoom */
   .leaflet-bottom { bottom: 14px; }  /* above the sheet's rounded top edge */
 }
+/* ---- shot tracker (Shot panel) ---- */
+.trk { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 8px; font-size: 13px; }
+.trk.off { border-style: dashed; display: block; }
+.trk-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.trk-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.trk-row select { font: inherit; font-size: 14px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+.trk-row .btn { padding: 8px 12px; font-size: 14px; border-radius: 8px; }
+.trk-row .btn.primary { flex: 1 1 auto; }
+.trk-sub { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; }
+.trk-sub label { display: inline-flex; gap: 5px; align-items: center; }
+.trk-air { color: var(--warn); }
+.trk-msg { background: var(--chip); border-radius: 8px; padding: 6px 8px; }
+ul.trk-list { list-style: none; margin: 0; padding: 0; }
+ul.trk-list li { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line); }
+ul.trk-list li.x span { text-decoration: line-through; color: var(--muted); }
+@media (max-width: 760px) { .trk-row .btn, .trk-row select { min-height: 42px; } }
 /* ---- Bag & profile dialog ---- */
 #profile { width: min(940px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 0; border: 1px solid var(--line);
   border-radius: 14px; background: var(--panel); color: var(--ink); box-shadow: 0 16px 48px rgba(0,0,0,.3); }
@@ -516,10 +532,12 @@ async function loadOverview(ref) {
       </div>
       ${troubleList(h.hazards_from_tee, "Off the tee, watch out for")}
       <div class="actions"><button class="btn primary" id="fromtee">Get advice from the tee</button></div>
+      <div id="tracker"></div>
       <p class="maphint">Or ${TAP.toLowerCase()} the map where your ball is.${canLocate ? " " : ""}${locateButton()}</p>
       <div class="foot">${techDetails((h.data_warnings || []).map((w) => `Map: ${w}`))}${glossary()}</div>`;
     $("#fromtee").onclick = () => shot(null);
     wireLocate();
+    state.aim = null; renderTracker();
   } catch (e) {
     $("#info").innerHTML = `<h2>Hole ${esc(ref)}</h2><p class="err">${esc(e.message)}</p>`;
   }
@@ -554,7 +572,7 @@ function wireLocate() {
         b.insertAdjacentHTML("afterend", `<div class="note" style="width:100%">You're ${(far / 1609).toFixed(1)} miles from this hole, so your location wasn't used.</div>`);
         return;
       }
-      state.ball = { lat: ll.lat, lon: ll.lng };
+      state.ball = { lat: ll.lat, lon: ll.lng, gps: true, acc: pos.coords.accuracy }; state.ballLogged = false;
       shot(state.ball);
     }, (err) => {
       b.disabled = false; b.textContent = "Use my location";
@@ -716,7 +734,7 @@ map.on("click", (e) => {
   if (fromControl(e)) return;
   if (draw.kind) { draw.pts.push(e.latlng); preview(); return; }
   if (!state.hole) return;
-  state.ball = { lat: e.latlng.lat, lon: e.latlng.lng };
+  state.ball = { lat: e.latlng.lat, lon: e.latlng.lng }; state.ballLogged = false;
   setTab("info");
   shot(state.ball);
 });
@@ -726,7 +744,7 @@ async function shot(ball) {
   shotLayer.clearLayers(); aimLayer.clearLayers();
   if (ball) {
     L.marker([ball.lat, ball.lon], { draggable: true }).addTo(shotLayer)
-      .on("dragend", (ev) => { const p = ev.target.getLatLng(); state.ball = { lat: p.lat, lon: p.lng }; shot(state.ball); });
+      .on("dragend", (ev) => { const p = ev.target.getLatLng(); state.ball = { lat: p.lat, lon: p.lng }; state.ballLogged = false; shot(state.ball); });
   }
   updateCtx();
   $("#info").innerHTML = `<h2>Hole ${esc(ref)}</h2><p class="muted"><span class="spin"></span> Working out the shot… a new spot can take about 20 seconds the first time.</p>`;
@@ -751,6 +769,7 @@ async function shot(ball) {
       <p class="subhead">From ${s.position === "tee" ? "the tee" : "your ball"}</p>
       <div id="aimbox" class="card"><span class="spin"></span> <span class="muted">Working out the best shot…</span></div>
       <div id="aimnotes"></div>
+      <div id="tracker"></div>
       <div class="section">
         <div class="eyebrow">Distance to the flag</div>
         <div class="stats">
@@ -768,6 +787,7 @@ async function shot(ball) {
     if (ball) $("#ask").onclick = () => { setTab("chat"); setMode("caddie"); send("What's the play from here?"); };
     if ($("#rules")) $("#rules").onclick = rulesHere;
     wireLocate();
+    state.aim = null; renderTracker();
     loadAim(ref, ball, s, tech);
   } catch (e) {
     $("#info").innerHTML = `<h2>Hole ${esc(ref)}</h2><p class="err">${esc(e.message)}</p><div class="actions"><button class="btn" id="back">Hole overview</button></div>`;
@@ -796,12 +816,14 @@ function competitionShot(s, ref, ball) {
       ${g.front_yards != null ? `<div class="why">Green ${yd(g.front_yards)}–${yd(g.back_yards)} yd</div>` : ""}
       <div class="why">Distances only: no feels-like distance, club or aim in a competition round (Rule 4.3).</div>
     </div>
+    <div id="tracker"></div>
     ${troubleList(s.hazards, "Watch out for")}
     <div class="actions"><button class="btn" id="back">Hole overview</button>${rulesButton()}</div>
     ${canLocate ? `<p class="maphint">Moved? ${locateButton()}</p>` : ""}`;
   $("#back").onclick = () => clearBall(true);
   if ($("#rules")) $("#rules").onclick = rulesHere;
   wireLocate();
+  state.aim = null; renderTracker();
 }
 
 // What changes the distance, in a few words each (sign = yards added).
@@ -830,6 +852,7 @@ async function loadAim(ref, ball, s, shotTech) {
     const r = await api("/api/aim", { hole: ref, lat: ball?.lat ?? null, lon: ball?.lon ?? null });
     if (state.hole !== ref || !$("#aimbox")) return;
     const a = r.aim, e = r._ellipses, c = r.club, club = clubName(c.club), toAim = r.plays_like_to_aim;
+    state.aim = { club: c.club, lat: a.aim_lat, lon: a.aim_lon }; renderTracker();
     aimLayer.clearLayers();
     L.polygon(e["2sd"], { color: "#ffeb3b", weight: 1, fillOpacity: 0.08, dashArray: "3 4", interactive: false }).addTo(aimLayer);
     L.polygon(e["1sd"], { color: "#ffeb3b", weight: 1.5, fillOpacity: 0.15, interactive: false }).addTo(aimLayer);
@@ -1010,6 +1033,12 @@ function renderProfile(r) {
       </div>
       ${banner}
     </div>
+    <div class="pimport">
+      <h3>Learn from my rounds <small>shots logged with "Track this round"</small></h3>
+      <p class="pnote">Blends your full shots from the tee or fairway (50+ yd, distances adjusted to standard air) into
+        the numbers below. Each club's current numbers count as 10 shots, so one round nudges them and a season replaces them.</p>
+      <div class="row2"><button class="btn" type="button" id="pl-go">Preview from logged shots</button></div>
+    </div>
 
     <h3>Player</h3>
     <div class="pgrid">
@@ -1041,6 +1070,7 @@ function renderProfile(r) {
     prof.csv = f ? await f.text() : null; prof.filename = f ? f.name : null;
   };
   $("#pi-go").onclick = previewImport;
+  $("#pl-go").onclick = previewLearn;
   $("#paddclub").onclick = () => {
     prof.data = collectProfile(); prof.data.clubs.push({ name: "", carry_yards: null, side_bias_yards: 0 });
     prof.dirty = true; renderProfile({ ...r, warnings: [] });
@@ -1103,6 +1133,16 @@ async function previewImport() {
   } catch (e) { setPStatus(e.message, true); }
 }
 
+async function previewLearn() {
+  setPStatus("Reading your rounds…");
+  try {
+    const r = await api("/api/profile/learn", { base: collectProfile() });
+    Object.assign(prof, { data: r.profile, imported: r.imported, fromImport: false, dirty: true });
+    renderProfile(r);
+    setPStatus("Preview ready: check it, then save.");
+  } catch (e) { setPStatus(e.message, true); }
+}
+
 async function saveProfile() {
   setPStatus("Saving…");
   try {
@@ -1110,6 +1150,7 @@ async function saveProfile() {
     prof.dirty = false;
     $("#profile").close();
     setSubtitle(r.player, r.tee_set);
+    loadRound();  // the tracker's club list follows the bag
     state.data.player = r.player; state.data.tee_set = r.tee_set;
     if (state.hole) state.ball ? shot(state.ball) : loadOverview(state.hole);  // redo the numbers with the new bag
     addMsg("caddie", md(`Saved your bag (${r.profile.clubs.length} clubs). Shot advice uses it from now on.`));
@@ -1125,6 +1166,135 @@ $("#psave").onclick = saveProfile;
 $("#pcancel").onclick = () => { if (closeProfile()) $("#profile").close(); };
 $("#profile").addEventListener("cancel", (e) => closeProfile(e));  // Esc
 $("#profile").querySelector(".phead").addEventListener("submit", (e) => { e.preventDefault(); if (closeProfile()) $("#profile").close(); });
+
+// ---- shot tracking, live on the phone: log each shot where it's hit; the next one measures it ----
+const LIES = { "": "Lie: auto", tee: "Tee", fairway: "Fairway", rough: "Rough", bunker: "Bunker" };
+async function loadRound() {
+  try { const r = await api("/api/round"); state.round = r.round; state.clubs = r.clubs; renderTracker(); } catch (e) { /* tracker stays hidden */ }
+}
+
+function getFix() {
+  return new Promise((ok, fail) => navigator.geolocation.getCurrentPosition(
+    (p) => ok({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, gps: true }),
+    (e) => fail(new Error(`Couldn't get your location: ${e.message}`)),
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
+}
+
+// Where the ball is now: a fresh mark (GPS or map) if there is one, else a GPS fix, else ask for a tap.
+async function ballNow() {
+  if (state.ball && !state.ballLogged) return state.ball;
+  if (canLocate) return getFix();
+  throw new Error(`${TAP} the map where the ball is first.`);
+}
+
+function shotLine(s) {
+  const dist = s.actual_yards != null ? `${yd(s.actual_yards)} yd${s.standard_yards != null && Math.abs(s.standard_yards - s.actual_yards) >= 2 ? ` <span class="muted">(${yd(s.standard_yards)} in normal air)</span>` : ""}`
+    : s.end_how ? `<span class="muted">not measured</span>` : `<span class="muted">in the air</span>`;
+  const side = s.side_yards != null && Math.abs(s.side_yards) >= 2 ? ` · ${yd(Math.abs(s.side_yards))} ${s.side_yards > 0 ? "right" : "left"}` : "";
+  return `<li class="${s.excluded ? "x" : ""}"><span><b>${esc(clubName(s.club))}</b> · ${dist}${side}${s.lie !== "tee" && s.lie !== "fairway" ? ` · from ${esc(s.lie)}` : ""}</span>
+    <button type="button" class="linkbtn" data-x="${esc(s.id)}" data-on="${s.excluded ? 0 : 1}">${s.excluded ? "Use" : "Skip"}</button></li>`;
+}
+
+function renderTracker() {
+  const el = $("#tracker");
+  if (!el || !state.clubs) return;
+  const r = state.round;
+  if (!r) {
+    el.innerHTML = `<div class="trk off"><button type="button" class="linkbtn" id="trk-start">Track this round</button>
+      <span class="muted">: log each shot to learn your real distances and misses.</span></div>`;
+    $("#trk-start").onclick = () => roundAction("start");
+    return;
+  }
+  const open = r.shots.find((s) => s.id === r.open_shot);
+  const here = r.shots.filter((s) => s.hole === state.hole);
+  const pick = state.trkClub && state.clubs.includes(state.trkClub) ? state.trkClub
+    : state.aim && state.clubs.includes(state.aim.club) ? state.aim.club : state.clubs[0];
+  const from = state.ball && !state.ballLogged
+    ? (state.ball.gps ? `your location (±${Math.round(state.ball.acc || 0)} m)` : "the ball marked on the map")
+    : state.ball || (open && canLocate) ? (canLocate ? "your location (found when you tap)" : "nowhere yet: mark the ball first") : "the tee";
+  el.innerHTML = `<div class="trk">
+    <div class="trk-head"><span><b>Tracking</b> <span class="muted">· ${r.shots.length} shot${r.shots.length === 1 ? "" : "s"}</span></span>
+      <span>${r.shots.length ? `<button type="button" class="linkbtn" id="trk-undo">Undo last</button> · ` : ""}<button type="button" class="linkbtn" id="trk-end">End round</button></span></div>
+    ${state.trkMsg ? `<div class="trk-msg">${state.trkMsg}</div>` : ""}
+    ${open ? `<div class="trk-air">Your ${esc(clubName(open.club))}${open.hole !== state.hole ? ` (hole ${esc(open.hole)})` : ""} is in the air. At the ball, log your next shot or say where it finished.</div>` : ""}
+    <div class="trk-row">
+      <select id="trk-club" aria-label="Club">${state.clubs.map((c) => `<option value="${esc(c)}" ${c === pick ? "selected" : ""}>${esc(clubName(c))}</option>`).join("")}</select>
+      <select id="trk-lie" aria-label="Lie">${Object.entries(LIES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
+      <button type="button" class="btn primary" id="trk-hit">Hit ${esc(clubName(pick))}</button>
+    </div>
+    <div class="trk-sub"><span class="muted">From ${from}.</span>
+      ${state.aim ? `<label><input type="checkbox" id="trk-follow" checked> Aimed at the blue circle</label>` : ""}</div>
+    ${open ? `<div class="trk-row"><button type="button" class="btn" id="trk-green">Ball's on the green</button><button type="button" class="btn" id="trk-holed">Holed it</button></div>` : ""}
+    ${here.length ? `<ul class="trk-list">${here.map(shotLine).join("")}</ul>` : ""}
+  </div>`;
+  $("#trk-club").onchange = (e) => { state.trkClub = e.target.value; $("#trk-hit").textContent = `Hit ${clubName(e.target.value)}`; };
+  $("#trk-hit").onclick = logHit;
+  $("#trk-end").onclick = () => { if (confirm("End this round? Its shots stay saved for learning.")) roundAction("end"); };
+  if ($("#trk-undo")) $("#trk-undo").onclick = () => shotAction("undo", {});
+  if ($("#trk-green")) $("#trk-green").onclick = () => finishShot("on_green");
+  if ($("#trk-holed")) $("#trk-holed").onclick = () => finishShot("holed");
+  el.querySelectorAll("[data-x]").forEach((b) => (b.onclick = () => shotAction("update", { id: b.dataset.x, excluded: b.dataset.on === "1" })));
+}
+
+function measuredText(m) {
+  if (!m || m.actual_yards == null) return "";
+  const std = m.standard_yards != null && Math.abs(m.standard_yards - m.actual_yards) >= 2 ? ` (${yd(m.standard_yards)} in normal air)` : "";
+  const side = m.side_yards != null && Math.abs(m.side_yards) >= 2 ? `, ${yd(Math.abs(m.side_yards))} yd ${m.side_yards > 0 ? "right" : "left"} of the aim` : "";
+  return `${esc(clubName(m.club))}: ${yd(m.actual_yards)} yd${std}${side}.`;
+}
+
+async function trackerBusy(fn) {
+  const btns = $("#tracker")?.querySelectorAll("button, select") || [];
+  btns.forEach((b) => (b.disabled = true));
+  try { await fn(); } catch (e) { state.trkMsg = `<span class="err">${esc(e.message)}</span>`; }
+  renderTracker();
+}
+
+function applyRound(r) {
+  state.round = r.round; state.clubs = r.clubs || state.clubs;
+}
+
+async function roundAction(action) {
+  await trackerBusy(async () => {
+    applyRound(await api("/api/round", { action }));
+    state.trkMsg = action === "start" ? "Round started. Before each shot: Hit [club]. The next shot measures the last one." : "Round ended and saved.";
+  });
+}
+
+async function shotAction(kind, body) {
+  await trackerBusy(async () => {
+    const r = await api(`/api/shots/${kind}`, body);
+    applyRound(r);
+    state.trkMsg = kind === "undo" ? "Undone." : "";
+  });
+}
+
+async function logHit() {
+  await trackerBusy(async () => {
+    const club = $("#trk-club").value, lie = $("#trk-lie").value;
+    // A ball in the air and none marked yet: we're at it, so use GPS. Nothing in the air and nothing marked: the tee.
+    const pos = state.ball ? await ballNow() : state.round?.open_shot && canLocate ? await getFix() : null;
+    const body = { hole: state.hole, club, lie: lie || null, followed_aim: $("#trk-follow") ? $("#trk-follow").checked : false };
+    if (pos) Object.assign(body, { lat: pos.lat, lon: pos.lon, accuracy_m: pos.gps ? pos.acc : null });
+    if (state.aim && body.followed_aim) Object.assign(body, { aim_lat: state.aim.lat, aim_lon: state.aim.lon });
+    const r = await api("/api/shots/hit", body);
+    applyRound(r);
+    if (pos) state.ball = pos;
+    state.ballLogged = true; state.trkClub = null;
+    const m = measuredText(r.measured);
+    state.trkMsg = `${m ? `Last shot: ${m} ` : ""}Logged ${esc(clubName(club))}. At your ball: ${canLocate ? "Use my location" : `${TAP.toLowerCase()} the map`}.`;
+  });
+}
+
+async function finishShot(how) {
+  await trackerBusy(async () => {
+    const pos = how === "holed" ? null : await ballNow();
+    const r = await api("/api/shots/finish", { how, ...(pos ? { lat: pos.lat, lon: pos.lon, accuracy_m: pos.gps ? pos.acc : null } : {}) });
+    applyRound(r);
+    if (pos) { state.ball = pos; state.ballLogged = true; }
+    state.trkMsg = `${measuredText(r.measured)} ${how === "holed" ? "In the hole!" : "Putts aren't tracked."}`;
+  });
+}
 
 function setMode(mode) {
   state.mode = mode;
@@ -1332,6 +1502,7 @@ $("#newchat").onclick = async () => {
     if (state.hole) fitHole(state.hole);
   });
   setMode("caddie");
+  loadRound();
   drawCourse();
   selectHole(d.holes[0].ref);
   addMsg("caddie", md(`Pick a hole, ${TAP.toLowerCase()} the map where your ball is, or just ask, e.g. **"what's the play on 3?"**`));
