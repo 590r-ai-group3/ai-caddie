@@ -4,10 +4,15 @@
     split=False        two agents: intake, advisor (decides and writes in one call)
     approve_plan=True  the golfer approves (or changes) the strategist's plan before the writer runs
     competition=True   Rule 4.3: distances, forecast and bag only, no advice
+
+Before a shot decision the strategist (or advisor) gets a "consult" step: it may call two narrow tools,
+try_club and safer_target, to check its thinking. Code still picks and runs the main tools and writes the
+fact sheet; the consult's results are added to the facts as extra lines. A model that can't call tools
+(claude-code) skips it.
     rules=RulesChat    Rules questions (intent rules) go to the Rules official, a RAG over the Rule book
 
-Each agent sees one short prompt and nothing else: no tool definitions, no raw
-tool JSON, no chat history. What carries over between questions (hole, ball
+Each agent sees one short prompt and nothing else: no tool definitions (except the
+optional consult step), no raw tool JSON, no chat history. What carries over between questions (hole, ball
 position) lives in RoundState, in code. That keeps every prompt small, which is
 the point on a local model with a short context window.
 """
@@ -23,7 +28,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from ..agent.tools import CaddieContext, run_tool
+from ..agent.tools import CaddieContext, _schema, run_tool
 from ..competition import DISTANCE_ONLY, NOTICE
 from ..grounding import allowed_numbers, club_mentions, ungrounded
 from ..lie import lie_bag
@@ -32,6 +37,9 @@ from ..tracing import _jsonable, span
 from . import prompts
 from .facts import (
     _bag_club,
+    _carry,
+    _club_line,
+    _hazards,
     aim_club,
     aim_where,
     chances,
@@ -54,6 +62,24 @@ from .models import (
 )
 
 DECIDES = {"shot_advice", "tee_plan", "club_check"}  # intents that get a strategist decision
+
+# The consult step's tools. Code fills in the hole and the ball position from the
+# resolved question, so the agent can only vary the club or ask for less risk, never move the ball.
+CONSULT_TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "try_club",
+        "description": ("Numbers for one club from the bag at the ball's current spot: its carry, whether it has "
+                        "yards to spare or comes up short of the pin, and hazards within its reach."),
+        "input_schema": _schema({"club": {"type": "string", "description": "A club from the bag, e.g. \"6i\"."}}),
+    },
+    {
+        "name": "safer_target",
+        "description": ("A lower-risk target than the best one in the facts: where to aim, the club, its "
+                        "plays-like distance and the chance of each outcome. Call again for a still safer one."),
+        "input_schema": _schema({}),
+    },
+]
+MAX_CONSULT_ROUNDS = 2  # model calls in the consult step; tool calls in the last round still run
 
 
 def strict_schema(model: type[BaseModel]) -> dict[str, Any]:
@@ -124,6 +150,21 @@ def _safer_than(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return _trouble(b) - _trouble(a) >= 0.05
 
 
+def find_safer(ctx: CaddieContext, args: dict[str, Any], than: dict[str, Any],
+               weight: float = 1.0) -> tuple[float, dict[str, Any]] | None:
+    """The aim search again, weighing misses more each step past `weight`, until it finds a target with clearly
+    less trouble than `than`. None when no step does (it's already the safe one) or the tool fails."""
+    for w in (w for w in _SAFER_WEIGHTS if w > weight):
+        text, err = run_tool(ctx, "aim", {**args, "miss_weight": w})
+        if err:
+            return None
+        out = json.loads(text)
+        out.pop("_ellipses", None)
+        if _safer_than(out, than):
+            return w, out
+    return None
+
+
 def plan_text(d: Decision) -> str:
     """The plan as the golfer sees it before approving (built in code, from the checked decision)."""
     play = {"attack": "attack", "safe": "play safe", "lay_up": "lay up", "info": ""}[d.play]
@@ -183,7 +224,9 @@ class CaddiePipeline:
     It needs a structured decision, so it runs strategist + writer even when split is False.
     `competition`: Rule 4.3 mode, distances, forecast and bag only (see ..competition).
     `rules`: a rules_chat.RulesChat; Rules questions get its cited answer for the hole and the ball's lie
-    (still on in competition mode: the Rules are public information, not advice)."""
+    (still on in competition mode: the Rules are public information, not advice).
+    Every shot decision starts with a consult step, where the strategist (or advisor) may call try_club and
+    safer_target (CONSULT_TOOLS); see _consult."""
 
     def __init__(self, ctx: CaddieContext, intake: ChatModel, strategist: ChatModel | None = None,
                  writer: ChatModel | None = None, split: bool = True, approve_plan: bool = False,
@@ -316,13 +359,20 @@ class CaddiePipeline:
         reply.facts = self._code(reply, "fact sheet", lambda: fact_sheet(ctx, r, reply.tool_outputs, lie=bag))
         reply.stages[-1].detail["chars"] = len(reply.facts)
         allowed = allowed_numbers([reply.facts, text, *(o[2] for o in reply.tool_outputs)])
+        base_facts = reply.facts
+
+        # 3b. consult: the deciding agent may check another club or a safer target first
+        if r.intent in DECIDES:
+            decider = (prompts.STRATEGIST if self.split or self.approve_plan else prompts.ADVISOR)
+            base_facts = self._consult(reply, ctx, r, text, decider.format(player=player, facts=reply.facts))
+            allowed = allowed_numbers([reply.facts, text, *(o[2] for o in reply.tool_outputs)])
 
         # 4. strategist (split, or when the golfer approves plans) or advisor (merged)
         if r.intent in DECIDES and (self.split or self.approve_plan):
             self._decide(reply, text, allowed)
             if self.approve_plan:  # human checkpoint: the writer waits for the golfer
                 found = _aim_output(reply)
-                self.pending = _Pending(reply, text, allowed, time.perf_counter(), reply.facts,
+                self.pending = _Pending(reply, text, allowed, time.perf_counter(), base_facts,
                                         aim=found[1] if found else None, ctx=ctx)
                 reply.awaiting_approval = True
                 self._show_plan(reply, plan_text(reply.decision))
@@ -367,6 +417,94 @@ class CaddiePipeline:
                                           "cited": [s["id"] for s in res.sources if s["cited"]]}))
         reply.rules = res
         reply.text = rules_text(res)
+
+    def _consult(self, reply: PipelineReply, ctx: CaddieContext, r: Resolved, text: str, system: str) -> str:
+        """3b. The deciding agent's tool loop: it may call try_club / safer_target, code runs
+        them for the resolved hole and position, and the answers go to the facts as "Checked before deciding"
+        lines, so the decision call that follows (and the writer) see them like any other fact. The decision
+        itself stays a separate structured call: tools and a JSON grammar in one request is unreliable on Ollama.
+
+        Returns the fact sheet without any safer target found here, for a later "safer" from the golfer (which
+        searches again from the best target). A model or tool failure just ends the consult, and a model that
+        can't call tools (claude-code) skips it."""
+        model = self.strategist_model
+        if not getattr(model, "supports_tools", True):
+            reply.stages.append(Stage("consult", "code", 0.0, detail={"skipped": f"{model.name} can't call tools"}))
+            return reply.facts
+        msgs: list[dict[str, Any]] = [{"role": "user", "content": text}]
+        checked: list[str] = []
+        safer: list[str] = []
+        base = _aim_output(reply)
+        look = {"weight": 1.0, "than": base[1] if base else None, "args": base[0] if base else None}
+        for _ in range(MAX_CONSULT_ROUNDS):
+            try:
+                with span("consult", inputs={"user": text}, tags=["llm-stage"]) as run:
+                    res = model.chat(system + prompts.CONSULT, msgs, tools=CONSULT_TOOLS)
+                    if run is not None:
+                        run.end(outputs={"text": res.text, "calls": [c.name for c in res.tool_calls]})
+            except LLMError as err:
+                reply.stages.append(Stage("consult", "llm", 0.0, detail={"error": str(err)[:200]}))
+                break
+            reply.stages.append(Stage("consult", "llm", res.seconds, res.input_tokens, res.output_tokens,
+                                      {"model": model.name, "calls": [f"{c.name}({json.dumps(c.args)})"
+                                                                      for c in res.tool_calls]}))
+            if not res.tool_calls:
+                break
+            msgs.append(res.assistant_message)
+            results = []
+            for call in res.tool_calls:
+                out, err, lines, is_safer = self._code(
+                    reply, f"consult: {call.name}",
+                    lambda c=call: self._consult_tool(reply, ctx, r, c.name, c.args, look), args=call.args)
+                (safer if is_safer else checked).extend(x for x in lines if x not in checked and x not in safer)
+                results.append((call, out, err))
+            msgs.extend(model.tool_results(results))
+        if not checked and not safer:
+            return reply.facts
+        head = "\nChecked before deciding:\n"
+        base_facts = reply.facts + (head + "\n".join(checked) if checked else "")
+        reply.facts += head + "\n".join(checked + safer)
+        return base_facts
+
+    def _consult_tool(self, reply: PipelineReply, ctx: CaddieContext, r: Resolved, name: str,
+                      args: dict[str, Any], look: dict[str, Any]) -> tuple[str, bool, list[str], bool]:
+        """One consult tool call -> (text for the model, is_error, fact lines, lines are a safer target).
+        The model sees the same short lines the fact sheet gets, not raw tool JSON."""
+        if name == "try_club":
+            asked = str(args.get("club") or "")
+            club = _bag_club(self.ctx, asked)
+            if club is None:
+                return f"No {asked} in the bag. Clubs: {', '.join(self.clubs)}.", True, [], False
+            if reply.lie is not None and club not in reply.lie.clubs:
+                line = f"The {club} won't get the ball out from here."
+                return line, False, [line], False
+            targs = {"hole": r.hole, **r.tool_args, "club": club}
+            text, err = run_tool(ctx, "shot", targs)
+            reply.tool_outputs.append(("shot", targs, text, err))
+            d = json.loads(text)
+            if err:
+                return f"error: {d.get('error')}", True, [], False
+            if d["club"]["out_of_range"]:  # _club_line words this as the longest club, wrong for an asked one
+                lines = [f"With the {club}: {_carry(ctx, club)}, the pin is out of reach in one shot."]
+            else:
+                lines = [_club_line(ctx, d["club"], f"With the {club}")]
+            new = [x for x in _hazards(d.get("hazards") or []) if x not in reply.facts]
+            if new:
+                lines += [f"Hazards within reach of the {club}:", *new]
+            return "\n".join(lines), False, lines, False
+        if name == "safer_target":
+            if look["than"] is None:
+                return "No target search for this shot, so nothing to compare.", True, [], False
+            found = find_safer(ctx, look["args"], look["than"], look["weight"])
+            if found is None:
+                line = "No safer target: the best target is already the lowest-risk line."
+                return line, False, [line], False
+            look["weight"], look["than"] = found
+            w, out = found
+            reply.tool_outputs.append(("aim", {**look["args"], "miss_weight": w}, json.dumps(out), False))
+            lines = facts_aim(ctx, out, safer=True)
+            return "\n".join(lines), False, lines, True
+        return f"unknown tool {name!r}", True, [], False
 
     def _decide(self, reply: PipelineReply, text: str, allowed: list[float],
                 safer_than: Decision | None = None) -> Decision:
@@ -552,16 +690,7 @@ class CaddiePipeline:
         found = _aim_output(reply)
         if found is None or p.aim is None:
             return None
-        args = found[0]
-        for w in (w for w in _SAFER_WEIGHTS if w > p.weight):
-            text, err = run_tool(p.ctx or self.ctx, "aim", {**args, "miss_weight": w})
-            if err:
-                return None
-            out = json.loads(text)
-            out.pop("_ellipses", None)
-            if _safer_than(out, p.aim):
-                return w, out
-        return None
+        return find_safer(p.ctx or self.ctx, found[0], p.aim, p.weight)
 
     def _safer(self, reply: PipelineReply, p: _Pending, d: Decision) -> PipelineReply:
         """The golfer wants less risk than plan `d`: code finds a safer target and adds it to the facts, the

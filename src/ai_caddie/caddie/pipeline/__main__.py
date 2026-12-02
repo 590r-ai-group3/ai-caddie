@@ -8,6 +8,8 @@ Commands: /trace (last run's stages), /reset, /quit.
 
 --approve: the strategist's plan is shown first; answer "yes", "safer", a club ("6 iron") or "no".
 --competition: Rule 4.3 mode, distances, forecast and bag only.
+Before each shot decision the strategist (or advisor) may check another club or a safer target with tools
+(Ollama or the API; claude-code skips that step).
 --rules-model: who answers Rules questions (auto, config, a model spec, or none); see caddie/rules_chat.py.
 """
 from __future__ import annotations

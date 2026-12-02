@@ -82,15 +82,16 @@ Code in `caddie/pipeline/` (runner, prompts, fact sheet, typed models) and `cadd
 
 ```
 single      user ─▶ [agent: 5 tools, whole chat history] ─▶ reply
-pipeline-2  user ─▶ [intake agent] ─▶ code: resolve + tools + fact sheet ─▶ [advisor agent] ─▶ code: number check ─▶ reply
-pipeline-3  user ─▶ [intake agent] ─▶ code: resolve + tools + fact sheet ─▶ [strategist] ─▶ [writer] ─▶ code: number check ─▶ reply
+pipeline-2  user ─▶ [intake agent] ─▶ code: resolve + tools + fact sheet ─▶ [advisor agent: consult (2 tools), then decide] ─▶ code: number check ─▶ reply
+pipeline-3  user ─▶ [intake agent] ─▶ code: resolve + tools + fact sheet ─▶ [strategist: consult (2 tools), then decide] ─▶ [writer] ─▶ code: number check ─▶ reply
 ```
 
 - **Intake agent** fills a small form (hole, position, yards out, offset, club, relative move). It never adds or subtracts: "10 yards further back" comes back as `yards_delta: 10` and code applies it.
-- **Code** keeps the round state (hole, ball position) instead of the chat history, picks the tools per intent (no model choosing tools), and boils their JSON down to a ~15-line fact sheet with every number pre-rounded and every difference pre-computed.
+- **Code** keeps the round state (hole, ball position) instead of the chat history, picks the main tools per intent (no model choosing them), and boils their JSON down to a ~15-line fact sheet with every number pre-rounded and every difference pre-computed.
 - **Strategist** returns a typed `Decision` (club from the bag, target, play, reasons); **writer** turns it into two or three sentences. `pipeline-2` merges those two into one advisor call.
 - **Number check** (spec §2.6 guardrail): any number in the reply that isn't in the facts triggers one rewrite, then a code-built reply.
 - **Plan approval** (`--approve` / `--approve-plans`, or the "Approve plans" switch in the UI): the pipeline stops after the strategist and shows the plan (club, target, play, reasons, risk). The golfer approves it, picks another club, asks for a safer play (the strategist runs again), or skips it. The writer only runs after that. Turning approval on brings the strategist in even in `pipeline-2`. Reasons or risks that contain a number not in the facts are dropped before the golfer sees them.
+- **Consult step** (every shot decision): before deciding, the strategist (or advisor) may call two narrow tools to check its thinking, whether or not it ends up changing its answer: `try_club` (numbers for another club from the bag) and `safer_target` (the aim search with misses weighted more, one step safer per call). Code still runs the main tools and writes the fact sheet, and it fills in the hole and ball position itself, so the agent can only change the club or ask for less risk. Results go into the facts as "Checked before deciding" lines in the same short form, so the decision call, the writer and the number check see them like any other fact. The decision stays a separate structured call (tools and a JSON grammar in one Ollama request is unreliable). At most two consult calls; a model or tool failure just ends the step. On `--model claude-code` the step is skipped (no tool loops there; the trace shows `consult` as skipped), so use Ollama or the API to get it.
 - **Competition mode** (`--competition`, or the "Competition round" switch in the UI): follows Rule 4.3a of the Rules of Golf. The caddie gives distances and directions, the forecast and the golfer's own carries, and nothing worked out from them: no plays-like number, no elevation, no club, aim point or odds. Code answers shot questions without calling an agent. The Shot panel shows rangefinder numbers only, and `/api/aim` refuses. Chat backends other than the pipeline are blocked while it's on.
 
 ```bash
@@ -152,6 +153,22 @@ What this shows:
 - **qwen2.5:14b** narrowed the gap on club choice (single 75%, pipeline-2 92%) but the single agent was 2× slower and invented numbers in 4 of 16 replies, against 0 for both pipelines (`first-pass/qwen2.5-14b.md`).
 - Failures the runs found and fixed along the way (each has a test): slang "145 left" read as 145 yd left of the line, "go for it or lay up?" read as a new tee shot, a model doing "10 further back" itself and dropping the offset, the fact sheet naming two clubs, club names like "8 iron" not matching the bag's "8i" (fixed in the shared tools, so the single agent benefits too). Still open: "a little right" with no number becomes an invented offset in all three designs.
 - Not measured yet: Claude through the API (the Claude runs above went through Claude Code), repeated runs for variance (`--repeat`), more courses.
+
+**Consult step** (measured while it was still optional, as `pipeline-N+tools` against the designs without it; qwen3:8b on Ollama, thinking off, frozen weather; traced in LangSmith as `strategist-tools*`; `evals/reports/strategist-tools*/`). Since then it is part of `pipeline-2` and `pipeline-3`, so the "+tools" columns are what those designs cost now:
+
+| | pipeline-2 | pipeline-2+tools | pipeline-3 | pipeline-3+tools |
+|---|---|---|---|---|
+| 16 questions: club = code's club / all grounded | 100% / 100% | 100% / 100% | 100% / 100% | 100% / 100% |
+| 16 questions: seconds per question | 10.5 | 16.1 | 13.2 | 16.8 |
+| 16 questions: prompt tokens per question | 1,988 | 3,747 | 2,627 | 4,398 |
+| 12-question round: club = code's club / all grounded | 100% / 100% | 100% / 100% | 100% / 100% | 100% / 100% |
+| 12-question round: seconds per question | 20.2 | 20.4 | 18.6 | 24.5 |
+| 12-question round: prompt tokens per question | 2,179 | 4,333 | 3,003 | 5,188 |
+| Consult tool calls (questions using them), 16 / 12 | – | 18 (11) / 18 (10) | – | 20 (11) / 20 (10) |
+
+- **The small model uses the tools a lot and they change nothing.** qwen3:8b consulted on most shot questions (about as often `try_club` as `safer_target`), but not one club or play differed from the same design without tools, in either run. The design without tools already matches the code's club every time here, so there is nothing for a check to fix.
+- **It costs more**: about twice the prompt tokens and 1.5 to 2 times the model calls; time per question rose by up to 50% (the round's numbers are noisier). The largest single prompt barely grows (the consult lines are short), so it still fits a 4k window.
+- It's kept anyway, so the deciding agent can check a club or a safer line before it commits, and the trace shows what it checked. The case where it should change answers is a strong model whose misses are judgement calls (Claude's "next club up when the code's club is a yard short"); that's untested, since `claude-code` has no tool loop. The pipeline numbers in the tables above (and the Claude ones) were measured before the consult step existed.
 
 ### Tracing (LangSmith)
 

@@ -74,6 +74,15 @@ Decision:
 {decision}
 {note}"""
 
+# Appended to STRATEGIST / ADVISOR for the consult step, before the decision.
+CONSULT = """
+Before you decide, you can check two things the facts don't cover, with tools:
+- try_club: the numbers for another club from the bag at this spot (whether it comes up short or long).
+- safer_target: a lower-risk target than the best one (its club, distance and chances).
+Call a tool only if its answer could change your decision: you're torn between two clubs, the golfer asked about
+a club, or the best target brings water, a bunker or trees into play. If the facts already settle it, reply
+"ready" without calling a tool. Don't write the decision yet: that's the next step."""
+
 # Appended to STRATEGIST when the golfer asks for a safer play than the plan on the table.
 SAFER = """
 The golfer turned down this plan and wants a safer play: {plan}
