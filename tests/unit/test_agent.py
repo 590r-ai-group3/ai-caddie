@@ -141,3 +141,26 @@ def test_session_refusal_and_runaway_loops(ctx):
     loop = [NS(stop_reason="tool_use", content=[_call(f"t{i}", "bag", {})]) for i in range(20)]
     with pytest.raises(CaddieError, match="gave up"):
         CaddieSession(FakeClient(loop), ctx).ask("hi")
+
+
+def test_driver_is_a_tee_club(ctx):
+    from ai_caddie.caddie.agent.tools import aim, shot, shot_bag
+    from ai_caddie.caddie.course.queries import tee_position
+
+    h = ctx.course.hole("1")
+    tee = tee_position(h, None)
+    assert shot_bag(ctx.player, h, None)[0] is ctx.player  # from the tee: whole bag
+    assert shot_bag(ctx.player, h, tee)[0] is ctx.player  # ball clicked on the tee box: still a tee shot
+    from shapely.geometry import Point
+    fairway = h.line.interpolate(0.5, normalized=True)
+    bag, note = shot_bag(ctx.player, h, Point(fairway.x, fairway.y))
+    assert [c.name for c in bag.clubs] == ["7i", "PW"] and "Driver left out" in note
+    only = ctx.player.model_copy(update={"clubs": ctx.player.clubs[:1]})
+    assert shot_bag(only, h, Point(fairway.x, fairway.y))[0] is only  # nothing else to hit
+
+    # Far from the green, off the tee: lay up with the longest non-driver club, and say why.
+    far = aim(ctx, "1", yards_out=330)
+    assert far["aim"]["club"] != "Driver" and any("Driver left out" in n for n in far["notes"])
+    assert aim(ctx, "1")["aim"]["club"] == "Driver"  # off the tee it's still in the bag
+    # Asked about by name, it's evaluated as asked.
+    assert shot(ctx, "1", yards_out=330, club="Driver")["club"]["club"] == "Driver"
